@@ -1,0 +1,396 @@
+// Central demo state: React Context + reducer, persisted to localStorage with an in-memory fallback.
+import { createContext, useContext, useEffect, useReducer, useState, type Dispatch, type ReactNode } from "react";
+import type {
+  AuditEvent,
+  ConsentGrant,
+  DemoRole,
+  DemoState,
+  FieldDecision,
+  FieldKey,
+  FraudReport,
+  NewAuditEvent,
+  OfferRecord,
+  VerificationEvent,
+} from "@/lib/types";
+import { DEMO_ROLES } from "@/lib/types";
+import {
+  buildConfirmation,
+  confirmationChecks,
+  FIELD_LABELS,
+  fieldValue,
+  issuerNameFor,
+  linkReports,
+  VERIFIABLE_FIELDS,
+} from "@/lib/analysis";
+import { buildSeedState, SEQ_START, STATE_VERSION } from "@/lib/seed";
+
+const STORAGE_KEY = "offerguard-demo-state-v1";
+
+export type ReviewKind =
+  | "start-review"
+  | "add-note"
+  | "request-reply"
+  | "record-reply"
+  | "dismiss"
+  | "confirm"
+  | "record-appeal"
+  | "record-correction";
+
+export type Action =
+  | { type: "SET_ROLE"; role: DemoRole }
+  | { type: "ADD_OFFER"; record: OfferRecord; events: NewAuditEvent[] }
+  | { type: "REQUEST_VERIFICATION"; recordId: string; at: string }
+  | { type: "DECIDE_FIELD"; recordId: string; field: FieldKey; decision: "Confirmed" | "Disputed"; reason: string | null; at: string }
+  | { type: "CONFIRM_REMAINING"; recordId: string; at: string }
+  | { type: "FINALISE_REVIEW"; recordId: string; at: string }
+  | { type: "CREATE_GRANT"; grant: ConsentGrant }
+  | { type: "REVOKE_GRANT"; grantId: string; at: string }
+  | { type: "SUBMIT_REPORT"; report: FraudReport }
+  | { type: "REVIEW_ACTION"; reportId: string; kind: ReviewKind; note: string; at: string; approved?: boolean; addToBlacklist?: boolean }
+  | { type: "MARK_SEEN"; at: string }
+  | { type: "HYDRATE"; state: DemoState }
+  | { type: "RESET"; at: string };
+
+function appendEvents(audit: AuditEvent[], events: NewAuditEvent[]): AuditEvent[] {
+  const out = [...audit];
+  for (const e of events) out.push({ ...e, id: `EVT-${String(out.length + 1).padStart(4, "0")}` });
+  return out;
+}
+
+function patchOffer(state: DemoState, id: string, fn: (o: OfferRecord) => OfferRecord): OfferRecord[] {
+  return state.offers.map((o) => (o.id === id ? fn(o) : o));
+}
+
+function vEvent(o: OfferRecord, at: string, action: VerificationEvent["action"], actor: string, detail: string): VerificationEvent {
+  return { id: `${o.id}-V${o.verificationHistory.length + 1}`, at, action, actor, detail };
+}
+
+function reducer(state: DemoState, a: Action): DemoState {
+  switch (a.type) {
+    case "SET_ROLE":
+      return { ...state, role: a.role };
+    case "HYDRATE":
+      return a.state;
+    case "MARK_SEEN":
+      return { ...state, notificationsSeenAt: a.at };
+    case "ADD_OFFER":
+      return { ...state, seq: state.seq + 1, offers: [...state.offers, a.record], audit: appendEvents(state.audit, a.events) };
+    case "REQUEST_VERIFICATION": {
+      const o = state.offers.find((x) => x.id === a.recordId);
+      if (!o || o.issuerStatus !== "Unverified") return state;
+      return {
+        ...state,
+        offers: patchOffer(state, o.id, (x) => ({
+          ...x,
+          issuerStatus: "Pending",
+          updatedAt: a.at,
+          verificationHistory: [...x.verificationHistory, vEvent(x, a.at, "Verification requested", state.role, `Verification request sent to ${issuerNameFor(x.fields.company)}.`)],
+        })),
+        audit: appendEvents(state.audit, [
+          { at: a.at, actor: state.role, action: "Verification requested", relatedRecord: o.id, description: `Issuer verification requested for ${o.fields.offerId}.` },
+        ]),
+      };
+    }
+    case "DECIDE_FIELD": {
+      const o = state.offers.find((x) => x.id === a.recordId);
+      if (!o || o.issuerStatus !== "Pending") return state;
+      const issuer = issuerNameFor(o.fields.company);
+      const decision: FieldDecision = { status: a.decision, reason: a.reason, at: a.at, by: issuer };
+      const fieldDecisions = { ...o.fieldDecisions, [a.field]: decision };
+      const confirmation = buildConfirmation(o.fields, fieldDecisions, a.at);
+      const label = FIELD_LABELS[a.field];
+      const detail =
+        a.decision === "Confirmed"
+          ? `${label} confirmed as “${fieldValue(o.fields, a.field)}”. Demo hash ${confirmation?.demoHash ?? "—"}.`
+          : `${label} disputed: ${a.reason ?? "no reason given"}.`;
+      return {
+        ...state,
+        offers: patchOffer(state, o.id, (x) => ({
+          ...x,
+          fieldDecisions,
+          confirmation,
+          updatedAt: a.at,
+          verificationHistory: [...x.verificationHistory, vEvent(x, a.at, a.decision === "Confirmed" ? "Field confirmed" : "Field disputed", issuer, detail)],
+        })),
+        audit: appendEvents(state.audit, [
+          { at: a.at, actor: "Company / HR", action: a.decision === "Confirmed" ? "Issuer field confirmed" : "Issuer field disputed", relatedRecord: o.id, description: detail },
+        ]),
+      };
+    }
+    case "CONFIRM_REMAINING": {
+      const o = state.offers.find((x) => x.id === a.recordId);
+      if (!o || o.issuerStatus !== "Pending") return state;
+      const issuer = issuerNameFor(o.fields.company);
+      const remaining = VERIFIABLE_FIELDS.filter((k) => !o.fieldDecisions[k]);
+      if (!remaining.length) return state;
+      const fieldDecisions = { ...o.fieldDecisions };
+      for (const k of remaining) fieldDecisions[k] = { status: "Confirmed", reason: null, at: a.at, by: issuer };
+      const confirmation = buildConfirmation(o.fields, fieldDecisions, a.at);
+      const detail = `Confirmed ${remaining.map((k) => FIELD_LABELS[k]).join(", ")}. Demo hash ${confirmation?.demoHash ?? "—"}.`;
+      return {
+        ...state,
+        offers: patchOffer(state, o.id, (x) => ({
+          ...x,
+          fieldDecisions,
+          confirmation,
+          updatedAt: a.at,
+          verificationHistory: [...x.verificationHistory, vEvent(x, a.at, "Field confirmed", issuer, detail)],
+        })),
+        audit: appendEvents(state.audit, [{ at: a.at, actor: "Company / HR", action: "Issuer field confirmed", relatedRecord: o.id, description: detail }]),
+      };
+    }
+    case "FINALISE_REVIEW": {
+      const o = state.offers.find((x) => x.id === a.recordId);
+      if (!o || o.issuerStatus !== "Pending" || VERIFIABLE_FIELDS.some((k) => !o.fieldDecisions[k])) return state;
+      const disputed = VERIFIABLE_FIELDS.filter((k) => o.fieldDecisions[k]?.status === "Disputed");
+      const status = disputed.length ? "Disputed" : "Confirmed";
+      const detail = `Issuer status set to ${status}${disputed.length ? ` (disputed: ${disputed.map((k) => FIELD_LABELS[k]).join(", ")})` : ""}.`;
+      return {
+        ...state,
+        offers: patchOffer(state, o.id, (x) => ({
+          ...x,
+          issuerStatus: status,
+          updatedAt: a.at,
+          verificationHistory: [...x.verificationHistory, vEvent(x, a.at, "Review finalised", issuerNameFor(x.fields.company), detail)],
+        })),
+        audit: appendEvents(state.audit, [{ at: a.at, actor: "Company / HR", action: "Issuer review finalised", relatedRecord: o.id, description: detail }]),
+      };
+    }
+    case "CREATE_GRANT":
+      return {
+        ...state,
+        seq: state.seq + 1,
+        grants: [...state.grants, a.grant],
+        audit: appendEvents(state.audit, [
+          {
+            at: a.grant.createdAt,
+            actor: state.role,
+            action: "Consent granted",
+            relatedRecord: a.grant.id,
+            description: `Shared ${a.grant.fields.map((f) => FIELD_LABELS[f]).join(", ")} from ${a.grant.offerRecordId} with ${a.grant.recipient} for “${a.grant.purpose}”.`,
+          },
+        ]),
+      };
+    case "REVOKE_GRANT": {
+      const g = state.grants.find((x) => x.id === a.grantId);
+      if (!g || g.revokedAt) return state;
+      return {
+        ...state,
+        grants: state.grants.map((x) => (x.id === g.id ? { ...x, revokedAt: a.at } : x)),
+        audit: appendEvents(state.audit, [{ at: a.at, actor: state.role, action: "Access revoked", relatedRecord: g.id, description: `Access for ${g.recipient} revoked.` }]),
+      };
+    }
+    case "SUBMIT_REPORT":
+      return {
+        ...state,
+        seq: state.seq + 1,
+        reports: [...state.reports, a.report],
+        audit: appendEvents(state.audit, [
+          {
+            at: a.report.createdAt,
+            actor: state.role,
+            action: "Fraud report submitted",
+            relatedRecord: a.report.id,
+            description: `Report ${a.report.id} submitted with ${a.report.entities.length} extracted entit${a.report.entities.length === 1 ? "y" : "ies"}; status Reported.`,
+          },
+        ]),
+      };
+    case "REVIEW_ACTION": {
+      const r = state.reports.find((x) => x.id === a.reportId);
+      if (!r) return state;
+      const next: FraudReport = { ...r, updatedAt: a.at };
+      let text = "";
+      let blacklist = state.blacklist;
+      const extra: NewAuditEvent[] = [];
+      switch (a.kind) {
+        case "start-review":
+          if (r.status !== "Reported") return state;
+          next.status = "Under review";
+          text = "Moved Reported → Under review";
+          break;
+        case "add-note":
+          if (!a.note.trim()) return state;
+          text = "Reviewer note added";
+          break;
+        case "request-reply":
+          if (r.rightOfReply.status !== "Not requested") return state;
+          next.rightOfReply = { status: "Requested", response: null, at: a.at };
+          text = "Right of reply requested (simulated)";
+          break;
+        case "record-reply":
+          if (!a.note.trim() || r.rightOfReply.status === "Not requested") return state;
+          next.rightOfReply = { status: "Response recorded", response: a.note.trim(), at: a.at };
+          text = "Right-of-reply response recorded (simulated)";
+          break;
+        case "dismiss":
+          if (r.status !== "Under review") return state;
+          next.status = "Dismissed";
+          text = "Moved Under review → Dismissed";
+          break;
+        case "confirm": {
+          if (r.status !== "Under review" || !a.approved) return state;
+          const links = linkReports(r, state.reports);
+          if (!confirmationChecks(r, links).allMet) return state;
+          next.status = "Confirmed fraud";
+          next.reviewerApproval = true;
+          text = "Moved Under review → Confirmed fraud (reviewer approved)";
+          if (a.addToBlacklist) {
+            const known = new Set(state.blacklist.flatMap((b) => b.entities.map((e) => `${e.type}:${e.normalised}`)));
+            const entities = r.entities.filter(
+              (e) => (e.type === "Domain" || e.type === "Phone" || e.type === "UPI / payment ID") && !known.has(`${e.type}:${e.normalised}`),
+            );
+            if (entities.length) {
+              const id = `BL-${String(state.blacklist.length + 1).padStart(4, "0")}`;
+              blacklist = [
+                ...state.blacklist,
+                {
+                  id,
+                  entities,
+                  caseIds: [r.id, ...new Set(links.map((l) => l.reportId))],
+                  evidence: a.note.trim() || `Reviewed case ${r.id} with ${new Set(links.map((l) => l.reportId)).size} linked report(s) and ${r.evidenceFiles.length} evidence file(s).`,
+                  status: "Reviewed — confirmed fraud",
+                  reviewedAt: a.at,
+                  reviewer: "Demo Reviewer",
+                },
+              ];
+              extra.push({ at: a.at, actor: "Reviewer", action: "Blacklist entry added", relatedRecord: id, description: `Reviewed entities from ${r.id} added: ${entities.map((e) => e.value).join(", ")}.` });
+            }
+          }
+          break;
+        }
+        case "record-appeal":
+        case "record-correction":
+          if (!a.note.trim()) return state;
+          next.appeals = [
+            ...r.appeals,
+            {
+              id: `${r.id}-A${r.appeals.length + 1}`,
+              at: a.at,
+              by: a.kind === "record-appeal" ? "Named party (simulated)" : "Reporter (simulated)",
+              kind: a.kind === "record-appeal" ? "Appeal" : "Correction",
+              text: a.note.trim(),
+            },
+          ];
+          text = a.kind === "record-appeal" ? "Appeal recorded (simulated)" : "Correction recorded (simulated)";
+          break;
+      }
+      next.history = [...r.history, { id: `${r.id}-H${r.history.length + 1}`, at: a.at, actor: state.role, action: text, note: a.note.trim() }];
+      return {
+        ...state,
+        blacklist,
+        reports: state.reports.map((x) => (x.id === r.id ? next : x)),
+        audit: appendEvents(state.audit, [
+          { at: a.at, actor: state.role, action: "Reviewer action recorded", relatedRecord: r.id, description: `${text}${a.note.trim() ? ` — ${a.note.trim()}` : ""}` },
+          ...extra,
+        ]),
+      };
+    }
+    case "RESET": {
+      const seed = buildSeedState(Date.parse(a.at));
+      return {
+        ...seed,
+        role: "Candidate",
+        seq: Math.max(state.seq, SEQ_START),
+        audit: appendEvents(state.audit, [
+          {
+            at: a.at,
+            actor: state.role,
+            action: "Demo reset",
+            relatedRecord: "All demo records",
+            description: "Seeded offers, sample results, reports, blacklist and sharing grants restored; demo role reset to Candidate. Earlier audit events were retained (append-only).",
+          },
+        ]),
+      };
+    }
+  }
+}
+
+function isValidState(x: unknown): x is DemoState {
+  if (!x || typeof x !== "object") return false;
+  const s = x as Partial<DemoState>;
+  return (
+    s.version === STATE_VERSION &&
+    typeof s.seq === "number" &&
+    typeof s.notificationsSeenAt === "string" &&
+    DEMO_ROLES.includes(s.role as DemoRole) &&
+    Array.isArray(s.offers) &&
+    Array.isArray(s.grants) &&
+    Array.isArray(s.reports) &&
+    Array.isArray(s.blacklist) &&
+    Array.isArray(s.audit) &&
+    s.offers.every((o) => o && typeof o.id === "string" && o.fields && typeof o.fields.ctc === "number" && Array.isArray(o.findings)) &&
+    s.reports.every((r) => r && typeof r.id === "string" && Array.isArray(r.entities) && Array.isArray(r.history))
+  );
+}
+
+type StorageMode = "localStorage" | "memory";
+
+function loadInitial(): { state: DemoState; mode: StorageMode } {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (isValidState(parsed)) return { state: parsed, mode: "localStorage" };
+    }
+    return { state: buildSeedState(Date.now()), mode: "localStorage" };
+  } catch {
+    return { state: buildSeedState(Date.now()), mode: "memory" };
+  }
+}
+
+interface DemoCtx {
+  state: DemoState;
+  dispatch: Dispatch<Action>;
+  storageMode: StorageMode;
+}
+
+const DemoContext = createContext<DemoCtx | null>(null);
+
+export function DemoProvider({ children }: { children: ReactNode }) {
+  const [initial] = useState(loadInitial);
+  const [state, dispatch] = useReducer(reducer, initial.state);
+  const [storageMode, setStorageMode] = useState<StorageMode>(initial.mode);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      setStorageMode("memory");
+    }
+  }, [state]);
+
+  // Keep multiple tabs (e.g. a recipient preview opened in a new tab) in sync.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      try {
+        const parsed: unknown = JSON.parse(e.newValue);
+        if (isValidState(parsed)) dispatch({ type: "HYDRATE", state: parsed });
+      } catch {
+        /* ignore malformed storage */
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  return <DemoContext.Provider value={{ state, dispatch, storageMode }}>{children}</DemoContext.Provider>;
+}
+
+export function useDemo(): DemoCtx {
+  const ctx = useContext(DemoContext);
+  if (!ctx) throw new Error("useDemo must be used inside DemoProvider");
+  return ctx;
+}
+
+export function useNow(intervalMs = 30000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(t);
+  }, [intervalMs]);
+  return now;
+}
+
+export const nowIso = () => new Date().toISOString();
+export const nextId = (prefix: string, seq: number) => `${prefix}-${seq}`;

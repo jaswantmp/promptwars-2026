@@ -1,0 +1,229 @@
+{
+  "project_name": "OfferGuard AI",
+  "app_type": "dashboard_saas",
+  "archetype": "Swiss & High-Contrast Trust & Safety (Fintech/Verification)",
+  "theme": "light",
+  "template": "farm-ts",
+  "typography": {
+    "heading_font": "Plus Jakarta Sans Variable",
+    "body_font": "Geist Variable",
+    "mono_font": "JetBrains Mono Variable",
+    "font_imports": [
+      "@import \"@fontsource-variable/plus-jakarta-sans\";",
+      "@import \"@fontsource-variable/geist\";",
+      "@import \"@fontsource-variable/jetbrains-mono\";"
+    ],
+    "scale_px": {
+      "display": 48,
+      "h1": 36,
+      "h2": 28,
+      "h3": 20,
+      "body": 16,
+      "caption": 14
+    },
+    "rules": {
+      "headings": "font-heading font-bold tracking-tight text-slate-900",
+      "subheadings": "font-sans font-medium text-slate-600 tracking-normal",
+      "body": "font-sans text-base leading-relaxed text-slate-700 tracking-normal",
+      "mono": "font-mono text-sm tracking-tight text-slate-800",
+      "labels": "font-sans text-xs uppercase font-semibold tracking-wider text-slate-500"
+    }
+  },
+  "colors": {
+    "accent": "#1D4ED8",
+    "on_accent": "#FFFFFF",
+    "surfaces": [
+      {
+        "name": "page",
+        "kind": "solid",
+        "bg": "#F8FAFC",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "border": "#E2E8F0",
+          "link": "#1D4ED8",
+          "error": "#DC2626",
+          "success": "#15803D",
+          "warning": "#B45309"
+        }
+      },
+      {
+        "name": "sidebar",
+        "kind": "solid",
+        "bg": "#0A1128",
+        "on_bg": "#F8FAFC",
+        "on_bg_muted": "#94A3B8",
+        "roles": {
+          "border": "#1E293B",
+          "link": "#38BDF8",
+          "active_bg": "#1E293B",
+          "active_text": "#FFFFFF",
+          "hover_bg": "#111C3A"
+        }
+      },
+      {
+        "name": "topbar",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "border": "#E2E8F0"
+        }
+      },
+      {
+        "name": "card_panel",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "border": "#E2E8F0",
+          "border_highlight": "#CBD5E1"
+        }
+      },
+      {
+        "name": "demo_banner",
+        "kind": "solid",
+        "bg": "#EFF6FF",
+        "on_bg": "#1E40AF",
+        "on_bg_muted": "#3B82F6",
+        "roles": {
+          "border": "#BFDBFE"
+        }
+      },
+      {
+        "name": "badge_issuer_confirmed",
+        "kind": "solid",
+        "bg": "#DCFCE7",
+        "on_bg": "#14532D",
+        "on_bg_muted": "#166534"
+      },
+      {
+        "name": "badge_issuer_pending",
+        "kind": "solid",
+        "bg": "#FEF3C7",
+        "on_bg": "#78350F",
+        "on_bg_muted": "#92400E"
+      },
+      {
+        "name": "badge_issuer_unverified",
+        "kind": "solid",
+        "bg": "#F1F5F9",
+        "on_bg": "#334155",
+        "on_bg_muted": "#475569"
+      },
+      {
+        "name": "badge_issuer_disputed",
+        "kind": "solid",
+        "bg": "#FEE2E2",
+        "on_bg": "#7F1D1D",
+        "on_bg_muted": "#991B1B"
+      },
+      {
+        "name": "badge_risk_low",
+        "kind": "solid",
+        "bg": "#DCFCE7",
+        "on_bg": "#14532D",
+        "on_bg_muted": "#166534"
+      },
+      {
+        "name": "badge_risk_medium",
+        "kind": "solid",
+        "bg": "#FEF3C7",
+        "on_bg": "#78350F",
+        "on_bg_muted": "#92400E"
+      },
+      {
+        "name": "badge_risk_high",
+        "kind": "solid",
+        "bg": "#FEE2E2",
+        "on_bg": "#7F1D1D",
+        "on_bg_muted": "#991B1B"
+      },
+      {
+        "name": "code_snippet",
+        "kind": "solid",
+        "bg": "#0F172A",
+        "on_bg": "#F8FAFC",
+        "on_bg_muted": "#94A3B8"
+      }
+    ]
+  },
+  "entry_surfaces": {
+    "/": "Permanent demo banner at top; persistent deep navy sidebar left (w/ logo & role switcher context); topbar with global search, notifications & 4-role switcher; main content area with trust overview metric cards and high-contrast analytical tables.",
+    "/analysis": "Offer analysis studio w/ drag-and-drop letter parser, synthetic preset loader, and animated 5-step verification pipeline leading into Offer Trust Record preview.",
+    "/records": "Filterable offer repository table with dual-signal badges (Issuer Status + AI Risk), company column, salary range, and quick action drawer.",
+    "/records/:id": "Comprehensive Offer Trust Record detail: two hero status cards, expandable evidence findings, side-by-side mismatch diff viewer, and 'Ask the Employer' verification bridge.",
+    "/verify": "Company HR portal for offer validation, mismatch resolution, dispute logging, and signed verification attestations.",
+    "/sharing": "Granular compensation privacy manager with time-locked consent tokens and simulated third-party recipient preview.",
+    "/fraud-reports": "Candidate & employer fraud intake form with evidence upload and impersonation flagging.",
+    "/reviewer": "Trust & safety operations console with triage queue, evidence assessment workflow (Reported -> Under Review -> Confirmed Fraud/Dismissed), and domain blacklist.",
+    "/audit": "Append-only chronological tamper-evident audit ledger with SHA-256 hash proofs and actor role tracking.",
+    "/settings": "Demo configuration panel with synthetic seed data switcher, reset triggers, and role permissions inspector."
+  },
+  "layout_and_navigation": {
+    "structure": "Sidebar-driven SaaS dashboard layout (fixed navy sidebar 260px desktop, collapsible on mobile).",
+    "topbar": {
+      "height": "h-16",
+      "elements": [
+        "Brand mark & Breadcrumb route",
+        "Global search input for offer ID or candidate name",
+        "Demo role selector dropdown (Candidate, Company/HR, Reviewer, Recipient Preview)",
+        "Notifications bell with unread badge count",
+        "Active user avatar & role badge"
+      ]
+    },
+    "banner": {
+      "text": "DEMO — Synthetic data, simulated AI and issuer verification.",
+      "style": "bg-blue-50 border-b border-blue-200 text-blue-900 text-xs font-medium py-1.5 px-4 text-center tracking-wide sticky top-0 z-40 flex items-center justify-center gap-2"
+    },
+    "sidebar": {
+      "width": "w-64",
+      "bg": "bg-[#0A1128]",
+      "nav_items": [
+        { "id": "overview", "label": "Overview Dashboard", "path": "/", "icon": "LayoutDashboard" },
+        { "id": "analysis", "label": "Offer Analysis", "path": "/analysis", "icon": "FileSearch" },
+        { "id": "records", "label": "Offer Records", "path": "/records", "icon": "ShieldCheck" },
+        { "id": "verify", "label": "Company Verification", "path": "/verify", "icon": "Building2" },
+        { "id": "sharing", "label": "Compensation Sharing", "path": "/sharing", "icon": "Share2" },
+        { "id": "fraud-reports", "label": "Fraud Reports", "path": "/fraud-reports", "icon": "AlertTriangle" },
+        { "id": "reviewer", "label": "Reviewer Console", "path": "/reviewer", "icon": "Scale" },
+        { "id": "audit", "label": "Audit Timeline", "path": "/audit", "icon": "History" },
+        { "id": "settings", "label": "Settings & Demo Data", "path": "/settings", "icon": "Sliders" }
+      ]
+    }
+  },
+  "visual_enhancers": {
+    "borders": "1px solid #E2E8F0 (crisp high-contrast outlines)",
+    "shadows": "shadow-xs or shadow-sm (layered subtle ambient elevation, no heavy blur)",
+    "cards": "bg-white border border-slate-200 rounded-lg p-5 md:p-6",
+    "status_badges": "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold tracking-wide border",
+    "diff_viewer": "Split comparison grid: Candidate Uploaded vs Issuer Direct Record with highlight-red on mismatch and highlight-green on match."
+  },
+  "motion": {
+    "enabled": true,
+    "respect_reduced_motion": true,
+    "transitions": {
+      "hover": "transition-colors duration-150 ease-in-out",
+      "accordion": "transition-all duration-200 ease-out",
+      "tab_switch": "transition-opacity duration-150 ease-in-out",
+      "progress_bar": "transition-all duration-500 ease-out"
+    }
+  },
+  "accessibility": {
+    "wcag_compliance": "WCAG 2.1 AA (all text >= 4.5:1 against respective backgrounds)",
+    "test_ids": "Mandatory data-testid attributes on all interactive triggers, buttons, inputs, tabs, filter controls, and status cards",
+    "focus_states": "focus:outline-hidden focus:ring-2 focus:ring-blue-600 focus:ring-offset-2",
+    "screen_readers": "aria-label for icon buttons, aria-expanded for expandable findings, role='status' for demo banner and live audit updates"
+  },
+  "instructions_to_main_agent": [
+    "Follow the pure SaaS trust-and-safety design archetype: clean white panels, sharp borders (#E2E8F0), deep navy (#0A1128) sidebar, restrained blue (#1D4ED8) buttons/accents.",
+    "Implement the Dual-Signal Trust badge system everywhere: 1. Issuer Status (Confirmed: green, Pending: amber, Unverified: slate, Disputed: red); 2. AI Risk (Low: green, Medium: amber, High: red).",
+    "Make the 4-option Demo Role Selector in the top bar functional with instant contextual filtering or simulated permissions across screens.",
+    "Ensure Offer Trust Record has expandable finding cards with confidence percentages, clause quotes, and direct mismatch diffing against verified issuer records.",
+    "Build the Reviewer Console with active triage queues, state transition buttons (Reported -> Under Review -> Confirmed Fraud / Dismissed), and an active domain blacklist table.",
+    "Ensure all buttons, dialog triggers, search inputs, tabs, and status cards have explicit data-testid attributes (e.g. data-testid='upload-offer-btn', data-testid='role-selector-candidate').",
+    "Use Lucide icons strictly (no emoji as UI icons). Preinstalled components from @/components/ui/ (Dialog, Select, Table, Tabs, Badge, Sonner, Sheet, Popover) should be used with styled Tailwind classes."
+  ]
+}
