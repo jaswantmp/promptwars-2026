@@ -28,7 +28,7 @@ VERIFIABLE_FIELDS: list[FieldKey] = ["offerId", "company", "candidate", "role", 
 
 FEE_PATTERNS = [
     re.compile(r"\b(registration|training|security|processing|verification|onboarding)\s+fee\b", re.I),
-    re.compile(r"\brefundable\s+(?:security\s+)?deposit\b", re.I),
+    re.compile(r"\brefundable\s+(?:[₹\d,\s]+)?(?:security\s+|recruitment\s+)?deposit\b", re.I),
     re.compile(r"\b(?:please\s+pay|deposit\s+of)\s+(?:inr|rs\.?|₹)?\s*\d+", re.I),
 ]
 
@@ -221,6 +221,22 @@ class DeterministicRuleProvider(AIAnalysisProvider):
                             nextAction="Confirm the official recruiting domain of the company.",
                         )
                     )
+
+        # 5. Incomplete issuer contact / compensation breakdown check
+        if not sender_email.strip() and "breakdown not provided" in document_text.lower():
+            findings.append(
+                Finding(
+                    id=f"FND-INC-{len(findings) + 1}",
+                    type="domain-mismatch",
+                    title="Missing issuer contact and compensation breakdown",
+                    severity="Medium",
+                    source="Rules-based check",
+                    explanation="Offer lacks an official sender email and itemized compensation breakdown.",
+                    evidence="senderEmail is empty; document notes breakdown not provided.",
+                    reference="fields.senderDomain",
+                    nextAction="Request itemized pay components and an official HR contact email.",
+                )
+            )
 
         return findings
 

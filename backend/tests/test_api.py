@@ -114,15 +114,23 @@ def test_offer_crud_validation_and_missing_id(api_client):
 def test_tampered_fee_and_prompt_injection_analysis(api_client):
     client, _ = api_client
 
-    # Tampered copy against confirmed REC-1000
+    # Tampered copy against confirmed REC-1000 (NT-DEMO-1001)
     r_tampered = client.post(
         "/api/v1/verification/analyze",
         json={
             "label": "Tampered",
             "fileName": "tampered.pdf",
-            "senderEmail": "hr@northstar.example",
-            "documentText": "Forwarded offer copy for Aarav S. CTC 9,20,000.",
-            "fields": _sample_fields(candidate="Aarav S.", fixedPay=670000, ctc=920000),
+            "senderEmail": "hr@novatech-demo.example",
+            "documentText": "Forwarded offer copy for Aarav K. CTC 9,20,000.",
+            "fields": _sample_fields(
+                offerId="NT-DEMO-1001",
+                company="NovaTech Solutions",
+                candidate="Aarav K.",
+                fixedPay=720000,
+                variablePay=200000,
+                ctc=920000,
+                senderDomain="novatech-demo.example",
+            ),
         },
     )
     assert r_tampered.status_code == 200
@@ -342,3 +350,69 @@ def test_settings_optional_secrets_and_no_repr_leak(monkeypatch):
     assert "supersecret" not in rendered
     assert "fake-gemini-key-12345" not in rendered
     assert "fake-signing-secret-67890" not in rendered
+
+
+@pytest.mark.asyncio
+async def test_idempotent_seeding_and_preserves_user_records():
+    from lib.seed import seed_repository
+
+    repo = InMemoryRepository(seed=False)
+    first = await seed_repository(repo)
+    assert first["offers"] == 7
+    assert first["grants"] == 3
+    assert first["reports"] == 4
+    assert first["blacklist"] == 1
+    assert first["audit"] == 10
+
+    # Re-running seed must insert 0 duplicates
+    second = await seed_repository(repo)
+    assert second == {"offers": 0, "grants": 0, "reports": 0, "blacklist": 0, "audit": 0}
+    assert len(await repo.list_offers()) == 7
+
+
+def test_seeded_scenarios_sharing_and_reviewer_updates_activity(api_client):
+    client, _ = api_client
+
+    offers = {o["id"]: o for o in client.get("/api/v1/offers").json()}
+    # 1. Verified NovaTech offer
+    assert offers["REC-1000"]["issuerStatus"] == "Confirmed"
+    assert offers["REC-1000"]["aiRisk"] == "Low"
+    assert offers["REC-1000"]["fields"]["ctc"] == 1050000
+    assert offers["REC-1000"]["fields"]["fixedPay"] + offers["REC-1000"]["fields"]["variablePay"] == 1050000
+
+    # 2. Altered BluePeak offer
+    assert offers["REC-1002"]["issuerStatus"] == "Disputed"
+    assert offers["REC-1002"]["aiRisk"] == "High"
+    assert any(c["kind"] == "Mismatch with issuer record" for c in offers["REC-1002"]["comparisons"])
+
+    # 3. Fee-request NextOrbit offer
+    assert offers["REC-1003"]["issuerStatus"] == "Unverified"
+    assert offers["REC-1003"]["aiRisk"] == "High"
+    assert any(f["type"] == "fee-request" for f in offers["REC-1003"]["findings"])
+
+    # 4. Incomplete CedarBridge offer
+    assert offers["REC-1004"]["issuerStatus"] == "Pending"
+    assert offers["REC-1004"]["aiRisk"] == "Medium"
+
+    # 5. Duplicate NovaTech reference
+    assert offers["REC-1005"]["aiRisk"] == "High"
+    assert offers["REC-1005"]["fields"]["offerId"] == offers["REC-1000"]["fields"]["offerId"]
+
+    # 6. Clean SilverFern offer awaiting confirmation
+    assert offers["REC-1006"]["issuerStatus"] == "Pending"
+    assert offers["REC-1006"]["aiRisk"] == "Low"
+
+    # Sharing grants: GR-1002 limited fields, GR-1003 revoked
+    g2 = client.get("/api/v1/sharing/grants/GR-1002/preview").json()
+    assert set(g2["sharedFields"].keys()) == {"company", "role"}
+    assert client.get("/api/v1/sharing/grants/GR-1003/preview").status_code == 403
+
+    # Reviewer decision updates report and audit log
+    res = client.post(
+        "/api/v1/reviewer/RPT-2002/decision",
+        headers={"X-Demo-Role": "Reviewer"},
+        json={"action": "start-review", "note": "Reviewing deposit evidence"},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "Under review"
+    assert any(e["relatedRecord"] == "RPT-2002" for e in client.get("/api/v1/activity").json())

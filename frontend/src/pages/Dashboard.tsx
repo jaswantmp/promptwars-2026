@@ -115,6 +115,42 @@ export default function Dashboard() {
           <ActivityTimeline events={activity} compact testId="dashboard-activity" />
         </Panel>
       </div>
+
+      <Panel
+        className="mt-6"
+        title="PromptWars 2026 Demo Walkthrough (Synthetic Data)"
+        description="Step-by-step guided tour across verified, altered, fee-request, sharing, and reviewer workflows"
+        testId="demo-walkthrough-panel"
+      >
+        <ol className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {[
+            { step: "1", title: "Verified-style low-risk offer", desc: "Review Aarav Kumar's confirmed NovaTech offer (₹10.5L CTC).", to: "/offers/REC-1000" },
+            { step: "2", title: "Altered offer mismatch", desc: "Compare Priya Sharma's ₹12L copy against confirmed ₹8L record.", to: "/offers/REC-1002" },
+            { step: "3", title: "Recruitment deposit clause", desc: "Inspect Kavin Raj's ₹15,000 refundable deposit red flag.", to: "/offers/REC-1003" },
+            { step: "4", title: "Consent-scoped recipient preview", desc: "Verify only authorized fields appear for grant GR-1001.", to: "/recipient-preview/GR-1001" },
+            { step: "5", title: "Reviewer triage & decision", desc: "Switch to Reviewer view and inspect pending report RPT-2002.", to: "/reviewer?case=RPT-2002" },
+            { step: "6", title: "Append-only audit timeline", desc: "Confirm every decision and sharing event is logged.", to: "/activity" },
+          ].map((item) => (
+            <li key={item.step}>
+              <Link
+                to={item.to}
+                className="flex h-full flex-col justify-between rounded-md border border-slate-200 p-3.5 transition-colors hover:border-blue-300 hover:bg-blue-50/40"
+              >
+                <div>
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+                    Step {item.step}
+                  </span>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">{item.title}</p>
+                  <p className="mt-1 text-xs text-slate-600">{item.desc}</p>
+                </div>
+                <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
+                  Open <ArrowRight className="size-3.5" />
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      </Panel>
     </div>
   );
 }

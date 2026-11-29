@@ -13,6 +13,7 @@ from starlette.middleware.cors import CORSMiddleware
 from lib.config import get_settings
 from lib.db import db_manager
 from lib.repository import InMemoryRepository, MongoRepository, StorageError
+from lib.seed import seed_repository
 from routers import activity, health, offers, reports, reviewer, sharing, verification
 
 logging.basicConfig(
@@ -30,8 +31,14 @@ async def lifespan(app: FastAPI):
     if db_manager.db is not None:
         app.state.repo = MongoRepository(db_manager.db)
         app.state.index_task = asyncio.create_task(db_manager.ensure_indexes())
+        if settings.demo_seed_enabled:
+            try:
+                counts = await seed_repository(app.state.repo)
+                logger.info("Demo seed check complete: %s", counts)
+            except Exception as exc:
+                logger.warning("Demo seed skipped (database unreachable at boot): %s", exc)
     else:
-        app.state.repo = InMemoryRepository(seed=True)
+        app.state.repo = InMemoryRepository(seed=settings.demo_seed_enabled)
         app.state.index_task = None
 
     yield

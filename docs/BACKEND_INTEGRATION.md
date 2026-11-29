@@ -17,6 +17,7 @@ This document describes the FastAPI REST API contracts and how the React + Vite 
 | `CORS_ORIGINS` | Optional | Allowed frontend origins | `http://localhost:3000,http://127.0.0.1:3000` |
 | `APP_ENV` | Optional | Runtime environment label | `"development"` |
 | `APP_TZ` | Optional | Server date timezone | `"UTC"` |
+| `DEMO_SEED_ENABLED` | Optional | Idempotent synthetic demo seeding on startup | `"true"` in development, `"false"` otherwise |
 
 > **Security:** Never place `MONGO_URL`, `GEMINI_API_KEY`, or `SECRET_KEY` in `frontend/` (`VITE_*` variables are bundled into browser code) and never log or commit `backend/.env`.
 
@@ -77,3 +78,12 @@ Terminal 2 (Frontend on port `3000`):
 cd frontend
 npm run dev
 ```
+
+## 5. Idempotent Demo Seeding
+
+- On startup, if `DEMO_SEED_ENABLED=true`, the backend runs `seed_repository()` idempotently (inserting only missing synthetic `REC-1000..1006`, `GR-1001..1003`, `RPT-2001..2004`, `BL-0001`, and `EVT-0001..0010` records without overwriting user data).
+- Run manually against MongoDB (or in-memory fallback):
+  ```powershell
+  cd backend
+  .\.venv\Scripts\python.exe -m lib.seed
+  ```

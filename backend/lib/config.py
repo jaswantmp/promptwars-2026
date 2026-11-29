@@ -24,6 +24,7 @@ class Settings:
     db_name: str
     cors_origins: list[str]
     app_tz: str
+    demo_seed_enabled: bool = True
     gemini_api_key: str | None = field(default=None, repr=False)
     secret_key: str | None = field(default=None, repr=False)
 
@@ -60,12 +61,22 @@ def get_settings() -> Settings:
             "http://127.0.0.1:5173",
         ]
 
+    app_env = os.environ.get("APP_ENV", "development").strip() or "development"
+    raw_seed = os.environ.get("DEMO_SEED_ENABLED", "").strip().lower()
+    if raw_seed in ("1", "true", "yes", "on"):
+        demo_seed_enabled = True
+    elif raw_seed in ("0", "false", "no", "off"):
+        demo_seed_enabled = False
+    else:
+        demo_seed_enabled = app_env.lower() in ("development", "dev", "local")
+
     return Settings(
-        app_env=os.environ.get("APP_ENV", "development").strip() or "development",
+        app_env=app_env,
         mongo_url=_optional_env("MONGO_URL"),
         db_name=os.environ.get("DB_NAME", "offerguard").strip() or "offerguard",
         cors_origins=origins,
         app_tz=os.environ.get("APP_TZ", "UTC").strip() or "UTC",
+        demo_seed_enabled=demo_seed_enabled,
         gemini_api_key=_optional_env("GEMINI_API_KEY"),
         secret_key=_optional_env("SECRET_KEY"),
     )
