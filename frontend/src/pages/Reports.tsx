@@ -2,9 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Flag } from "lucide-react";
 import { toast } from "sonner";
-import { buildReport } from "@/lib/analysis";
 import { formatDateTime } from "@/lib/format";
-import { nextId, nowIso, useDemo } from "@/state/DemoStore";
+import { useDemo } from "@/state/DemoStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,23 +12,24 @@ import { EmptyState, PageHeader, Panel, selectClass } from "@/components/og/Prim
 import { CaseBadge, Pill } from "@/components/og/StatusBadge";
 
 export default function Reports() {
-  const { state, dispatch } = useDemo();
+  const { state, actions } = useDemo();
   const [linkedRecordId, setLinkedRecordId] = useState(state.offers[0]?.id ?? "");
   const [offerId, setOfferId] = useState(state.offers[0]?.fields.offerId ?? "");
   const [domain, setDomain] = useState("");
   const [phone, setPhone] = useState("");
   const [paymentId, setPaymentId] = useState("");
   const [description, setDescription] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!description.trim()) {
-      toast.error("Provide a description of the suspected fraud.");
+    if (description.trim().length < 5) {
+      toast.error("Provide a description of at least 5 characters.");
       return;
     }
-    const id = nextId("RPT", state.seq);
-    const report = buildReport(
-      {
+    setSubmitting(true);
+    try {
+      const report = await actions.submitReport({
         offerId: offerId.trim(),
         linkedRecordId,
         domain: domain.trim(),
@@ -37,18 +37,17 @@ export default function Reports() {
         paymentId: paymentId.trim(),
         description: description.trim(),
         evidenceFiles: [],
-      },
-      id,
-      nowIso(),
-      state.role,
-      state.offers,
-    );
-    dispatch({ type: "SUBMIT_REPORT", report });
-    toast.success(`Fraud report ${id} submitted.`);
-    setDomain("");
-    setPhone("");
-    setPaymentId("");
-    setDescription("");
+      });
+      toast.success(`Fraud report ${report.id} submitted.`);
+      setDomain("");
+      setPhone("");
+      setPaymentId("");
+      setDescription("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to submit fraud report.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -61,7 +60,7 @@ export default function Reports() {
 
       <div className="grid gap-6 lg:grid-cols-5">
         <Panel title="Submit fraud report" description="Simulated case intake" className="lg:col-span-2">
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
             <div>
               <Label htmlFor="report-record">Linked offer record</Label>
               <select
@@ -112,8 +111,8 @@ export default function Reports() {
                 className="mt-1"
               />
             </div>
-            <Button type="submit" className="w-full" data-testid="submit-report-button">
-              <Flag className="size-4" /> Submit fraud report
+            <Button type="submit" disabled={submitting} className="w-full" data-testid="submit-report-button">
+              <Flag className="size-4" /> {submitting ? "Submitting..." : "Submit fraud report"}
             </Button>
           </form>
         </Panel>

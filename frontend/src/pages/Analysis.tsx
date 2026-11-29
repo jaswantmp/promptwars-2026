@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Check, CircleCheck, FileSearch, LoaderCircle, RotateCcw } from "lucide-react";
-import type { OfferRecord, NewAuditEvent, SampleKey, UploadMeta } from "@/lib/types";
-import { analyseDocument } from "@/lib/analysis";
+import type { OfferRecord, SampleKey, UploadMeta } from "@/lib/types";
 import { DEMO_UPLOAD_NOTE, SAMPLE_CHOICES, SAMPLE_DESCRIPTIONS, SAMPLES } from "@/lib/samples";
 import { formatINR } from "@/lib/format";
-import { nextId, nowIso, useDemo } from "@/state/DemoStore";
+import { useDemo } from "@/state/DemoStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,15 +20,15 @@ const STEPS = ["Reading document", "Extracting fields", "Checking compensation",
 const ACCEPT = "application/pdf,image/*";
 
 export default function Analysis() {
-  const { state, dispatch } = useDemo();
+  const { actions } = useDemo();
   const navigate = useNavigate();
   const [file, setFile] = useState<UploadMeta | null>(null);
   const [sample, setSample] = useState<SampleKey>("genuine");
   const [sender, setSender] = useState("");
   const [emailText, setEmailText] = useState("");
   const [step, setStep] = useState<number | null>(null);
-  const [pending, setPending] = useState<{ record: OfferRecord; events: NewAuditEvent[] } | null>(null);
   const [result, setResult] = useState<OfferRecord | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const committed = useRef(false);
 
   const running = step !== null && step < STEPS.length;
@@ -37,16 +36,26 @@ export default function Analysis() {
   useEffect(() => {
     if (step === null) return;
     if (step < STEPS.length) {
-      const t = window.setTimeout(() => setStep((s) => (s === null ? s : s + 1)), 650);
+      const t = window.setTimeout(() => setStep((s) => (s === null ? s : s + 1)), 450);
       return () => window.clearTimeout(t);
     }
-    if (pending && !committed.current) {
+    if (!committed.current) {
       committed.current = true;
-      dispatch({ type: "ADD_OFFER", record: pending.record, events: pending.events });
-      setResult(pending.record);
-      toast.success(`Analysis complete — ${pending.record.id} created`);
+      void actions
+        .analyzeOffer({ sampleKey: file ? "genuine" : sample, file, senderEmail: sender, emailText })
+        .then((record) => {
+          setResult(record);
+          setErrorMsg(null);
+          toast.success(`Analysis complete — ${record.id} created`);
+        })
+        .catch((err) => {
+          setStep(null);
+          const msg = err instanceof Error ? err.message : "Failed to analyze offer.";
+          setErrorMsg(msg);
+          toast.error(msg);
+        });
     }
-  }, [step, pending, dispatch]);
+  }, [step, actions, file, sample, sender, emailText]);
 
   const addFile = (files: File[]) => {
     const f = files[0];
@@ -60,20 +69,15 @@ export default function Analysis() {
   };
 
   const run = () => {
-    const at = nowIso();
-    const out = analyseDocument(
-      { recordId: nextId("REC", state.seq), sampleKey: file ? "genuine" : sample, at, uploadedBy: state.role, file, senderEmail: sender, emailText },
-      { offers: state.offers, blacklist: state.blacklist },
-    );
     committed.current = false;
+    setErrorMsg(null);
     setResult(null);
-    setPending(out);
     setStep(0);
   };
 
   const reset = () => {
     setStep(null);
-    setPending(null);
+    setErrorMsg(null);
     setResult(null);
     setFile(null);
     setSender("");
@@ -91,6 +95,11 @@ export default function Analysis() {
         This frontend-only prototype does not parse PDFs or run AI. Every result comes from deterministic logic over synthetic sample documents. Uploaded files are mapped to the Genuine Offer sample; only the filename, type and size are used.
       </Notice>
 
+      {errorMsg && (
+        <Notice tone="red" className="mb-4" testId="analysis-error-notice">
+          {errorMsg}
+        </Notice>
+      )}
       <div className="grid gap-6 xl:grid-cols-5">
         <div className="space-y-6 xl:col-span-3">
           <Panel title="1. Offer document" description="PDF or image files (upload UI only)">

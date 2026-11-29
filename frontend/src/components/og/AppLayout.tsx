@@ -12,20 +12,43 @@ export const DEMO_BANNER = "DEMO — Synthetic data, simulated AI and issuer ver
 
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { state, dispatch } = useDemo();
+  const { state, dispatch, dataMode, backendHealth, backendError, refreshFromBackend } = useDemo();
   const { pathname } = useLocation();
   const recipientOnly =
     state.role === "Recipient Preview" && !pathname.startsWith("/recipient-preview") && !pathname.startsWith("/settings");
+
+  const bannerTone =
+    dataMode === "backend"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+      : dataMode === "demo-fallback"
+        ? "border-amber-200 bg-amber-50 text-amber-950"
+        : "border-blue-200 bg-blue-50 text-blue-900";
+
+  const bannerText =
+    dataMode === "backend"
+      ? `LIVE BACKEND (${backendHealth?.storageMode ?? "api"} · DB: ${backendHealth?.database ?? "ok"}) — Demo role header boundary active.`
+      : dataMode === "demo-fallback"
+        ? `DEMO FALLBACK (Backend unreachable: ${backendError ?? "offline"}) — Showing synthetic local demo data only.`
+        : "Connecting to OfferGuard AI backend...";
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
       <div
         role="status"
         data-testid="demo-banner"
-        className="sticky top-0 z-40 flex h-8 items-center justify-center gap-2 border-b border-blue-200 bg-blue-50 px-4 text-center text-xs font-medium tracking-wide text-blue-900"
+        className={`sticky top-0 z-40 flex h-8 items-center justify-center gap-2 border-b px-4 text-center text-xs font-medium tracking-wide ${bannerTone}`}
       >
         <FlaskConical className="size-3.5 shrink-0" />
-        <span className="truncate">{DEMO_BANNER}</span>
+        <span className="truncate">{bannerText}</span>
+        {dataMode === "demo-fallback" && (
+          <button
+            type="button"
+            onClick={() => void refreshFromBackend()}
+            className="ml-1 shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            Retry
+          </button>
+        )}
       </div>
       <div className="flex">
         <aside className="sticky top-8 hidden h-[calc(100vh-2rem)] w-64 shrink-0 lg:block">

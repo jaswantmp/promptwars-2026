@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CheckCircle2, Scale, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
 import { confirmationChecks, linkReports } from "@/lib/analysis";
 import { formatDateTime } from "@/lib/format";
-import { nowIso, useDemo } from "@/state/DemoStore";
+import { useDemo, type ReviewKind } from "@/state/DemoStore";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -12,7 +13,7 @@ import { RoleNotice } from "@/components/og/RoleNotice";
 import { CaseBadge, Pill } from "@/components/og/StatusBadge";
 
 export default function Reviewer() {
-  const { state, dispatch } = useDemo();
+  const { state, actions } = useDemo();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("case") ?? state.reports[0]?.id ?? "";
   const report = state.reports.find((r) => r.id === selectedId) ?? state.reports[0];
@@ -20,10 +21,31 @@ export default function Reviewer() {
   const [note, setNote] = useState("");
   const [approved, setApproved] = useState(false);
   const [addToBlacklist, setAddToBlacklist] = useState(true);
+  const [busy, setBusy] = useState(false);
   const isReviewer = state.role === "Reviewer";
 
   const links = report ? linkReports(report, state.reports) : [];
   const checks = report ? confirmationChecks(report, links) : null;
+
+  const runDecision = async (kind: ReviewKind, clearNote = false) => {
+    if (!report) return;
+    setBusy(true);
+    try {
+      await actions.reviewerAction({
+        reportId: report.id,
+        kind,
+        note,
+        approved: kind === "confirm" ? approved : undefined,
+        addToBlacklist: kind === "confirm" ? addToBlacklist : undefined,
+      });
+      if (clearNote) setNote("");
+      toast.success(`Reviewer action '${kind}' recorded.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Reviewer action failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -106,12 +128,12 @@ export default function Reviewer() {
                   />
                   <div className="flex flex-wrap gap-2">
                     {report.status === "Reported" && (
-                      <Button size="sm" onClick={() => dispatch({ type: "REVIEW_ACTION", reportId: report.id, kind: "start-review", note, at: nowIso() })}>
+                      <Button size="sm" disabled={busy} onClick={() => void runDecision("start-review")}>
                         Start review
                       </Button>
                     )}
                     {report.rightOfReply.status === "Not requested" && (
-                      <Button size="sm" variant="outline" onClick={() => dispatch({ type: "REVIEW_ACTION", reportId: report.id, kind: "request-reply", note, at: nowIso() })}>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void runDecision("request-reply")}>
                         Request right of reply
                       </Button>
                     )}
@@ -119,17 +141,14 @@ export default function Reviewer() {
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={!note.trim()}
-                        onClick={() => {
-                          dispatch({ type: "REVIEW_ACTION", reportId: report.id, kind: "record-reply", note, at: nowIso() });
-                          setNote("");
-                        }}
+                        disabled={busy || !note.trim()}
+                        onClick={() => void runDecision("record-reply", true)}
                       >
                         Record reply
                       </Button>
                     )}
                     {report.status === "Under review" && (
-                      <Button size="sm" variant="outline" onClick={() => dispatch({ type: "REVIEW_ACTION", reportId: report.id, kind: "dismiss", note, at: nowIso() })}>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void runDecision("dismiss")}>
                         Dismiss
                       </Button>
                     )}
@@ -148,18 +167,8 @@ export default function Reviewer() {
                       <Button
                         size="sm"
                         variant="destructive"
-                        disabled={!approved || !checks?.allMet}
-                        onClick={() =>
-                          dispatch({
-                            type: "REVIEW_ACTION",
-                            reportId: report.id,
-                            kind: "confirm",
-                            note,
-                            at: nowIso(),
-                            approved,
-                            addToBlacklist,
-                          })
-                        }
+                        disabled={busy || !approved || !checks?.allMet}
+                        onClick={() => void runDecision("confirm")}
                       >
                         <ShieldAlert className="size-3.5" /> Confirm fraud
                       </Button>

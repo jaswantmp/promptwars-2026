@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Building2, CheckCircle2, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
 import { FIELD_LABELS, fieldValue, VERIFIABLE_FIELDS } from "@/lib/analysis";
 import { formatDateTime } from "@/lib/format";
-import { nowIso, useDemo } from "@/state/DemoStore";
+import { useDemo } from "@/state/DemoStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, Notice, PageHeader, Panel } from "@/components/og/Primitives";
@@ -11,12 +12,25 @@ import { RoleNotice } from "@/components/og/RoleNotice";
 import { IssuerBadge, RiskBadge } from "@/components/og/StatusBadge";
 
 export default function Verification() {
-  const { state, dispatch } = useDemo();
+  const { state, actions } = useDemo();
   const [disputeReason, setDisputeReason] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const isIssuer = state.role === "Company / HR";
 
   const pending = state.offers.filter((o) => o.issuerStatus === "Pending");
   const others = state.offers.filter((o) => o.issuerStatus !== "Pending");
+
+  const runAction = async (id: string, fn: () => Promise<void>, successMsg?: string) => {
+    setBusyId(id);
+    try {
+      await fn();
+      if (successMsg) toast.success(successMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Verification action failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -52,6 +66,7 @@ export default function Verification() {
           <div className="space-y-5">
             {pending.map((o) => {
               const allDecided = VERIFIABLE_FIELDS.every((k) => Boolean(o.fieldDecisions[k]));
+              const isBusy = busyId === o.id;
               return (
                 <div key={o.id} className="rounded-lg border border-slate-200 p-4" data-testid={`verification-card-${o.id}`}>
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
@@ -95,23 +110,25 @@ export default function Verification() {
                               />
                               <Button
                                 size="sm"
+                                disabled={isBusy}
                                 variant={decision?.status === "Confirmed" ? "default" : "outline"}
-                                onClick={() => dispatch({ type: "DECIDE_FIELD", recordId: o.id, field, decision: "Confirmed", reason: null, at: nowIso() })}
+                                onClick={() => void runAction(o.id, () => actions.decideField(o.id, field, "Confirmed", null))}
                               >
                                 <CheckCircle2 className="size-3.5" /> Confirm
                               </Button>
                               <Button
                                 size="sm"
+                                disabled={isBusy}
                                 variant={decision?.status === "Disputed" ? "destructive" : "outline"}
                                 onClick={() =>
-                                  dispatch({
-                                    type: "DECIDE_FIELD",
-                                    recordId: o.id,
-                                    field,
-                                    decision: "Disputed",
-                                    reason: (disputeReason[key] ?? "").trim() || "Field does not match issuer records",
-                                    at: nowIso(),
-                                  })
+                                  void runAction(o.id, () =>
+                                    actions.decideField(
+                                      o.id,
+                                      field,
+                                      "Disputed",
+                                      (disputeReason[key] ?? "").trim() || "Field does not match issuer records",
+                                    ),
+                                  )
                                 }
                               >
                                 <ShieldAlert className="size-3.5" /> Dispute
@@ -127,18 +144,16 @@ export default function Verification() {
                     <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
                       <Button
                         size="sm"
-                        variant="outline"
-                        disabled={allDecided}
-                        onClick={() => dispatch({ type: "CONFIRM_REMAINING", recordId: o.id, at: nowIso() })}
+                        disabled={isBusy}
+                        onClick={() =>
+                          void runAction(
+                            o.id,
+                            () => actions.confirmRemainingAndFinalise(o.id),
+                            allDecided ? "Issuer review finalised." : "Remaining fields confirmed and review finalised.",
+                          )
+                        }
                       >
-                        Confirm remaining fields
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={!allDecided}
-                        onClick={() => dispatch({ type: "FINALISE_REVIEW", recordId: o.id, at: nowIso() })}
-                      >
-                        Finalise issuer review
+                        {allDecided ? "Finalise issuer review" : "Confirm remaining & finalise"}
                       </Button>
                     </div>
                   )}
@@ -168,7 +183,10 @@ export default function Verification() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => dispatch({ type: "REQUEST_VERIFICATION", recordId: o.id, at: nowIso() })}
+                    disabled={busyId === o.id}
+                    onClick={() =>
+                      void runAction(o.id, () => actions.requestVerification(o.id), "Verification requested.")
+                    }
                   >
                     Request verification
                   </Button>

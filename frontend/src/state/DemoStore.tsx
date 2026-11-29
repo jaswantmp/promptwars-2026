@@ -1,5 +1,5 @@
-// Central demo state: React Context + reducer, persisted to localStorage with an in-memory fallback.
-import { createContext, useContext, useEffect, useReducer, useState, type Dispatch, type ReactNode } from "react";
+// Central state: syncs with FastAPI backend when reachable, with explicit synthetic DemoStore fallback.
+import { createContext, useCallback, useContext, useEffect, useReducer, useState, type Dispatch, type ReactNode } from "react";
 import type {
   AuditEvent,
   ConsentGrant,
@@ -10,11 +10,17 @@ import type {
   FraudReport,
   NewAuditEvent,
   OfferRecord,
+  ReportDraft,
+  SampleKey,
+  ShareField,
+  UploadMeta,
   VerificationEvent,
 } from "@/lib/types";
 import { DEMO_ROLES } from "@/lib/types";
 import {
+  analyseDocument,
   buildConfirmation,
+  buildReport,
   confirmationChecks,
   FIELD_LABELS,
   fieldValue,
@@ -22,6 +28,14 @@ import {
   linkReports,
   VERIFIABLE_FIELDS,
 } from "@/lib/analysis";
+import {
+  mapApiAuditEvent,
+  mapApiGrantToGrant,
+  mapApiOfferToRecord,
+  offerGuardApi,
+  type ApiHealthResponse,
+} from "@/lib/api";
+import { SAMPLES } from "@/lib/samples";
 import { buildSeedState, SEQ_START, STATE_VERSION } from "@/lib/seed";
 
 const STORAGE_KEY = "offerguard-demo-state-v1";
@@ -49,6 +63,14 @@ export type Action =
   | { type: "REVIEW_ACTION"; reportId: string; kind: ReviewKind; note: string; at: string; approved?: boolean; addToBlacklist?: boolean }
   | { type: "MARK_SEEN"; at: string }
   | { type: "HYDRATE"; state: DemoState }
+  | {
+      type: "SYNC_BACKEND";
+      offers: OfferRecord[];
+      grants: ConsentGrant[];
+      reports: FraudReport[];
+      audit: AuditEvent[];
+      blacklist?: DemoState["blacklist"];
+    }
   | { type: "RESET"; at: string };
 
 function appendEvents(audit: AuditEvent[], events: NewAuditEvent[]): AuditEvent[] {
@@ -71,6 +93,15 @@ function reducer(state: DemoState, a: Action): DemoState {
       return { ...state, role: a.role };
     case "HYDRATE":
       return a.state;
+    case "SYNC_BACKEND":
+      return {
+        ...state,
+        offers: a.offers,
+        grants: a.grants,
+        reports: a.reports,
+        audit: a.audit,
+        blacklist: a.blacklist ?? state.blacklist,
+      };
     case "MARK_SEEN":
       return { ...state, notificationsSeenAt: a.at };
     case "ADD_OFFER":
@@ -324,6 +355,7 @@ function isValidState(x: unknown): x is DemoState {
 }
 
 type StorageMode = "localStorage" | "memory";
+export type DataMode = "connecting" | "backend" | "demo-fallback";
 
 function loadInitial(): { state: DemoState; mode: StorageMode } {
   try {
@@ -338,10 +370,44 @@ function loadInitial(): { state: DemoState; mode: StorageMode } {
   }
 }
 
+export interface DemoActions {
+  analyzeOffer: (input: {
+    sampleKey: SampleKey;
+    file: UploadMeta | null;
+    senderEmail: string;
+    emailText: string;
+  }) => Promise<OfferRecord>;
+  requestVerification: (recordId: string) => Promise<void>;
+  decideField: (recordId: string, field: FieldKey, decision: "Confirmed" | "Disputed", reason: string | null) => Promise<void>;
+  confirmRemainingAndFinalise: (recordId: string) => Promise<void>;
+  createGrant: (input: {
+    offerRecordId: string;
+    fields: ShareField[];
+    recipient: string;
+    purpose: string;
+    expiresInDays: number;
+  }) => Promise<ConsentGrant>;
+  revokeGrant: (grantId: string) => Promise<void>;
+  submitReport: (draft: ReportDraft) => Promise<FraudReport>;
+  reviewerAction: (input: {
+    reportId: string;
+    kind: ReviewKind;
+    note: string;
+    approved?: boolean;
+    addToBlacklist?: boolean;
+  }) => Promise<void>;
+}
+
 interface DemoCtx {
   state: DemoState;
   dispatch: Dispatch<Action>;
   storageMode: StorageMode;
+  dataMode: DataMode;
+  backendHealth: ApiHealthResponse | null;
+  backendError: string | null;
+  isLoading: boolean;
+  refreshFromBackend: () => Promise<void>;
+  actions: DemoActions;
 }
 
 const DemoContext = createContext<DemoCtx | null>(null);
@@ -350,17 +416,63 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadInitial);
   const [state, dispatch] = useReducer(reducer, initial.state);
   const [storageMode, setStorageMode] = useState<StorageMode>(initial.mode);
+  const [dataMode, setDataMode] = useState<DataMode>("connecting");
+  const [backendHealth, setBackendHealth] = useState<ApiHealthResponse | null>(null);
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  const refreshFromBackend = useCallback(async (roleOverride?: DemoRole) => {
+    const activeRole = roleOverride ?? state.role;
+    setIsLoading(true);
+    try {
+      const health = await offerGuardApi.health();
+      const [offersApi, grantsApi, reportsApi, auditApi] = await Promise.all([
+        offerGuardApi.listOffers(),
+        offerGuardApi.listGrants(),
+        offerGuardApi.listReports(),
+        offerGuardApi.listActivity(),
+      ]);
+      const blacklistApi =
+        activeRole === "Reviewer"
+          ? (await offerGuardApi.getReviewerQueue("Reviewer")).blacklist
+          : [];
+
+      dispatch({
+        type: "SYNC_BACKEND",
+        offers: offersApi.map(mapApiOfferToRecord),
+        grants: grantsApi.map(mapApiGrantToGrant),
+        reports: reportsApi,
+        audit: auditApi.map(mapApiAuditEvent),
+        blacklist: blacklistApi,
+      });
+      setBackendHealth(health);
+      setBackendError(null);
+      setDataMode("backend");
+    } catch (err) {
+      setBackendHealth(null);
+      setBackendError(err instanceof Error ? err.message : "Backend unreachable");
+      setDataMode("demo-fallback");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [state.role]);
 
   useEffect(() => {
+    void refreshFromBackend();
+  }, [refreshFromBackend]);
+
+  useEffect(() => {
+    if (dataMode !== "demo-fallback") return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       setStorageMode("memory");
     }
-  }, [state]);
+  }, [state, dataMode]);
 
-  // Keep multiple tabs (e.g. a recipient preview opened in a new tab) in sync.
+  // Keep multiple tabs (e.g. a recipient preview opened in a new tab) in sync in demo-fallback mode.
   useEffect(() => {
+    if (dataMode !== "demo-fallback") return;
     const onStorage = (e: StorageEvent) => {
       if (e.key !== STORAGE_KEY || !e.newValue) return;
       try {
@@ -372,9 +484,160 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [dataMode]);
 
-  return <DemoContext.Provider value={{ state, dispatch, storageMode }}>{children}</DemoContext.Provider>;
+  const actions: DemoActions = {
+    analyzeOffer: async ({ sampleKey, file, senderEmail, emailText }) => {
+      if (dataMode === "backend") {
+        const tpl = SAMPLES[sampleKey];
+        const res = await offerGuardApi.analyzeOffer(
+          {
+            label: tpl.label,
+            fileName: file?.name ?? tpl.fileName,
+            senderEmail: senderEmail || tpl.senderEmail,
+            emailText: emailText || tpl.emailText,
+            documentText: tpl.documentText,
+            fields: tpl.fields,
+          },
+          state.role,
+        );
+        await refreshFromBackend();
+        return mapApiOfferToRecord(res.offer);
+      }
+      const out = analyseDocument(
+        { recordId: nextId("REC", state.seq), sampleKey: file ? "genuine" : sampleKey, at: nowIso(), uploadedBy: state.role, file, senderEmail, emailText },
+        { offers: state.offers, blacklist: state.blacklist },
+      );
+      dispatch({ type: "ADD_OFFER", record: out.record, events: out.events });
+      return out.record;
+    },
+
+    requestVerification: async (recordId) => {
+      if (dataMode === "backend") {
+        await offerGuardApi.requestVerification(recordId, state.role);
+        await refreshFromBackend();
+        return;
+      }
+      dispatch({ type: "REQUEST_VERIFICATION", recordId, at: nowIso() });
+    },
+
+    decideField: async (recordId, field, decision, reason) => {
+      if (dataMode === "backend") {
+        await offerGuardApi.decideVerification(recordId, { field, decision, reason, finalise: false }, state.role);
+        await refreshFromBackend();
+        return;
+      }
+      dispatch({ type: "DECIDE_FIELD", recordId, field, decision, reason, at: nowIso() });
+    },
+
+    confirmRemainingAndFinalise: async (recordId) => {
+      if (dataMode === "backend") {
+        const offer = state.offers.find((o) => o.id === recordId);
+        if (!offer) throw new Error(`Offer '${recordId}' not found.`);
+        const remaining = VERIFIABLE_FIELDS.filter((k) => !offer.fieldDecisions[k]);
+        for (let i = 0; i < remaining.length; i++) {
+          const isLast = i === remaining.length - 1;
+          await offerGuardApi.decideVerification(
+            recordId,
+            { field: remaining[i], decision: "Confirmed", reason: null, finalise: isLast },
+            state.role,
+          );
+        }
+        if (remaining.length === 0) {
+          const lastField = VERIFIABLE_FIELDS[VERIFIABLE_FIELDS.length - 1];
+          const existingDecision = offer.fieldDecisions[lastField];
+          await offerGuardApi.decideVerification(
+            recordId,
+            {
+              field: lastField,
+              decision: existingDecision?.status ?? "Confirmed",
+              reason: existingDecision?.reason ?? null,
+              finalise: true,
+            },
+            state.role,
+          );
+        }
+        await refreshFromBackend();
+        return;
+      }
+      const at = nowIso();
+      dispatch({ type: "CONFIRM_REMAINING", recordId, at });
+      dispatch({ type: "FINALISE_REVIEW", recordId, at });
+    },
+
+    createGrant: async (input) => {
+      if (dataMode === "backend") {
+        const created = await offerGuardApi.createGrant(input, state.role);
+        await refreshFromBackend();
+        return mapApiGrantToGrant(created);
+      }
+      const createdAt = nowIso();
+      const expiresAt = new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString();
+      const grant: ConsentGrant = {
+        id: nextId("GR", state.seq),
+        offerRecordId: input.offerRecordId,
+        fields: input.fields,
+        recipient: input.recipient,
+        purpose: input.purpose,
+        createdAt,
+        expiresAt,
+        revokedAt: null,
+      };
+      dispatch({ type: "CREATE_GRANT", grant });
+      return grant;
+    },
+
+    revokeGrant: async (grantId) => {
+      if (dataMode === "backend") {
+        await offerGuardApi.revokeGrant(grantId, state.role);
+        await refreshFromBackend();
+        return;
+      }
+      dispatch({ type: "REVOKE_GRANT", grantId, at: nowIso() });
+    },
+
+    submitReport: async (draft) => {
+      if (dataMode === "backend") {
+        const created = await offerGuardApi.createReport(draft, state.role);
+        await refreshFromBackend();
+        return created;
+      }
+      const report = buildReport(draft, nextId("RPT", state.seq), nowIso(), state.role, state.offers);
+      dispatch({ type: "SUBMIT_REPORT", report });
+      return report;
+    },
+
+    reviewerAction: async ({ reportId, kind, note, approved, addToBlacklist }) => {
+      if (dataMode === "backend") {
+        await offerGuardApi.decideReport(
+          reportId,
+          { action: kind, note, approved, addToBlacklist },
+          state.role,
+        );
+        await refreshFromBackend("Reviewer");
+        return;
+      }
+      dispatch({ type: "REVIEW_ACTION", reportId, kind, note, at: nowIso(), approved, addToBlacklist });
+    },
+  };
+
+  return (
+    <DemoContext.Provider
+      value={{
+        state,
+        dispatch,
+        storageMode,
+        dataMode,
+        backendHealth,
+        backendError,
+        isLoading,
+        refreshFromBackend,
+        actions,
+      }}
+    >
+      {children}
+    </DemoContext.Provider>
+  );
 }
 
 export function useDemo(): DemoCtx {

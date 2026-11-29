@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { FIELD_LABELS, grantStatus, SHARE_FIELDS } from "@/lib/analysis";
 import { formatDateTime } from "@/lib/format";
 import type { ShareField } from "@/lib/types";
-import { nextId, nowIso, useDemo, useNow } from "@/state/DemoStore";
+import { useDemo, useNow } from "@/state/DemoStore";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { EmptyState, PageHeader, Panel, selectClass } from "@/components/og/Prim
 import { GrantBadge } from "@/components/og/StatusBadge";
 
 export default function Sharing() {
-  const { state, dispatch } = useDemo();
+  const { state, actions } = useDemo();
   const now = useNow();
 
   const [offerRecordId, setOfferRecordId] = useState(state.offers[0]?.id ?? "");
@@ -22,37 +22,48 @@ export default function Sharing() {
   const [purpose, setPurpose] = useState("");
   const [days, setDays] = useState("7");
   const [fields, setFields] = useState<ShareField[]>(["company", "role", "ctc"]);
+  const [submitting, setSubmitting] = useState(false);
+
+  const selectedOfferId = state.offers.some((o) => o.id === offerRecordId)
+    ? offerRecordId
+    : (state.offers[0]?.id ?? "");
 
   const toggleField = (f: ShareField) => {
     setFields((prev) => (prev.includes(f) ? prev.filter((x) => x !== f) : [...prev, f]));
   };
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!offerRecordId || !recipient.trim() || !purpose.trim() || fields.length === 0) {
+    if (!selectedOfferId || !recipient.trim() || !purpose.trim() || fields.length === 0) {
       toast.error("Select an offer, at least one field, recipient and purpose.");
       return;
     }
-    const createdAt = nowIso();
-    const expiryDays = Math.max(1, Number(days) || 7);
-    const expiresAt = new Date(Date.now() + expiryDays * 86_400_000).toISOString();
-    const id = nextId("GR", state.seq);
-    dispatch({
-      type: "CREATE_GRANT",
-      grant: {
-        id,
-        offerRecordId,
+    setSubmitting(true);
+    try {
+      const grant = await actions.createGrant({
+        offerRecordId: selectedOfferId,
         fields,
         recipient: recipient.trim(),
         purpose: purpose.trim(),
-        createdAt,
-        expiresAt,
-        revokedAt: null,
-      },
-    });
-    toast.success(`Consent grant ${id} created.`);
-    setRecipient("");
-    setPurpose("");
+        expiresInDays: Math.max(1, Number(days) || 7),
+      });
+      toast.success(`Consent grant ${grant.id} created.`);
+      setRecipient("");
+      setPurpose("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create consent grant.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRevoke = async (grantId: string) => {
+    try {
+      await actions.revokeGrant(grantId);
+      toast.success(`Consent grant ${grantId} revoked.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to revoke consent grant.");
+    }
   };
 
   return (
@@ -65,12 +76,12 @@ export default function Sharing() {
 
       <div className="grid gap-6 lg:grid-cols-5">
         <Panel title="Create consent grant" description="Select an offer and fields to share" className="lg:col-span-2">
-          <form onSubmit={handleCreate} className="space-y-4">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
             <div>
               <Label htmlFor="share-offer">Offer record</Label>
               <select
                 id="share-offer"
-                value={offerRecordId}
+                value={selectedOfferId}
                 onChange={(e) => setOfferRecordId(e.target.value)}
                 className={`${selectClass} mt-1 w-full`}
               >
@@ -129,8 +140,8 @@ export default function Sharing() {
               </div>
             </div>
 
-            <Button type="submit" className="w-full" data-testid="create-grant-button">
-              <Share2 className="size-4" /> Create consent grant
+            <Button type="submit" disabled={submitting} className="w-full" data-testid="create-grant-button">
+              <Share2 className="size-4" /> {submitting ? "Creating..." : "Create consent grant"}
             </Button>
           </form>
         </Panel>
@@ -170,11 +181,7 @@ export default function Sharing() {
                         <Eye className="size-3.5" /> Preview
                       </Link>
                       {status === "Active" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => dispatch({ type: "REVOKE_GRANT", grantId: g.id, at: nowIso() })}
-                        >
+                        <Button size="sm" variant="outline" onClick={() => void handleRevoke(g.id)}>
                           Revoke
                         </Button>
                       )}

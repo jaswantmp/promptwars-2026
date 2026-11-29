@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { ArrowLeft, Building2, Copy, FileText, Files, Flag, History, ListChecks, MessageSquare, Scale, Share2, ShieldCheck } from "lucide-react";
 import { employerQuestions, FIELD_LABELS, fieldValue, MATCHING_NOTE, normaliseOfferId, reportsForOffer, VERIFIABLE_FIELDS } from "@/lib/analysis";
 import { formatBytes, formatDateTime, formatINR } from "@/lib/format";
-import { nowIso, useDemo } from "@/state/DemoStore";
+import { useDemo } from "@/state/DemoStore";
 import { Button } from "@/components/ui/button";
 import { EmptyState, KeyValue, Notice, PageHeader, Panel, Section, Tip } from "@/components/og/Primitives";
 import { CaseBadge, ComparisonBadge, IssuerBadge, Pill, RiskBadge } from "@/components/og/StatusBadge";
@@ -15,7 +15,7 @@ import { ConfirmationDialog } from "@/components/og/ConfirmationDialog";
 
 export default function OfferDetail() {
   const { offerId = "" } = useParams();
-  const { state, dispatch } = useDemo();
+  const { state, actions } = useDemo();
   const navigate = useNavigate();
   const [confirmReq, setConfirmReq] = useState(false);
 
@@ -280,8 +280,15 @@ export default function OfferDetail() {
         description={`A simulated request will be sent to ${o.fields.company}. Issuer status becomes Pending until the demo issuer reviews the fields in Company Verification.`}
         confirmLabel="Send request"
         onConfirm={() => {
-          dispatch({ type: "REQUEST_VERIFICATION", recordId: o.id, at: nowIso() });
-          toast.success("Verification requested — status is now Pending");
+          void actions
+            .requestVerification(o.id)
+            .then(() => {
+              setConfirmReq(false);
+              toast.success("Verification requested — status is now Pending");
+            })
+            .catch((err) => {
+              toast.error(err instanceof Error ? err.message : "Failed to request verification.");
+            });
         }}
       />
     </div>

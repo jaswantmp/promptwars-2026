@@ -1,82 +1,82 @@
+"""OfferGuard AI FastAPI application entrypoint."""
+
+from __future__ import annotations
+
 import asyncio
-from contextlib import asynccontextmanager, suppress
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-import os
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.cors import CORSMiddleware
+
+from lib.config import get_settings
+from lib.db import db_manager
+from lib.repository import InMemoryRepository, MongoRepository, StorageError
+from routers import activity, health, offers, reports, reviewer, sharing, verification
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+settings = get_settings()
 
 
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
-
-# MongoDB connection
-from lib.db import client, db, ensure_indexes
-
-
-# Startup runs before the yield, shutdown after it. Add your own setup/teardown here.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.index_task = asyncio.create_task(ensure_indexes())  # background: a big index build must not block boot
+    app.state.db_manager = db_manager
+    if db_manager.db is not None:
+        app.state.repo = MongoRepository(db_manager.db)
+        app.state.index_task = asyncio.create_task(db_manager.ensure_indexes())
+    else:
+        app.state.repo = InMemoryRepository(seed=True)
+        app.state.index_task = None
+
     yield
-    app.state.index_task.cancel()  # stop a build still running before its client closes
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
-    client.close()
+
+    if app.state.index_task is not None:
+        app.state.index_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await app.state.index_task
+    db_manager.close()
 
 
-# Create the main app without a prefix
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    title="OfferGuard AI API",
+    version="0.1.0",
+    description=(
+        "Hackathon backend for OfferGuard AI. Preserves two independent signals "
+        "(Issuer Status and AI Risk), deterministic document checks, consent-gated "
+        "sharing, fraud reporting, and append-only audit logging. "
+        "Auth uses a demo header boundary (X-Demo-Role) and is NOT production auth."
+    ),
+    lifespan=lifespan,
+)
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
 
+@app.exception_handler(StorageError)
+async def storage_error_handler(_request: Request, exc: StorageError) -> JSONResponse:
+    logger.error("Storage failure: %s", exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database persistence failed; operation was not saved."},
+    )
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
-
-class StatusCheckCreate(BaseModel):
-    client_name: str
-
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
-
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.model_dump())
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
-app.include_router(api_router)
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
+    allow_origins=settings.cors_origins,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+app.include_router(health.router)
+app.include_router(offers.router)
+app.include_router(verification.router)
+app.include_router(sharing.router)
+app.include_router(reports.router)
+app.include_router(reviewer.router)
+app.include_router(activity.router)
