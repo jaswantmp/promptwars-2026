@@ -47,6 +47,7 @@ export type FindingType =
 
 export type FindingSource =
   | "AI-style analysis (simulated)"
+  | "Gemini AI analysis (advisory)"
   | "Rules-based check"
   | "Deterministic comparison"
   | "Blacklist check (simulated)";

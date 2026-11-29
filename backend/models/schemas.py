@@ -35,6 +35,7 @@ FindingType = Literal[
 ]
 FindingSource = Literal[
     "AI-style analysis (simulated)",
+    "Gemini AI analysis (advisory)",
     "Rules-based check",
     "Deterministic comparison",
     "Blacklist check (simulated)",
@@ -158,6 +159,9 @@ class AnalyzeRequest(BaseModel):
 
 class AnalyzeResponse(BaseModel):
     offer: OfferResponse
+    analysisMethod: Literal["gemini+deterministic", "deterministic-only", "deterministic-fallback"] = "deterministic-only"
+    geminiModel: str | None = None
+    fallbackReason: str | None = None
     integrityNote: str = "A cryptographic hash detects duplicates or alterations; it is not proof of authenticity."
     aiDisclaimer: str = "AI risk findings are advisory only and never confirm an issuer or prove fraud."
 
@@ -317,4 +321,5 @@ class HealthResponse(BaseModel):
     database: Literal["connected", "unconfigured", "unavailable"]
     databaseDetail: str | None = None
     storageMode: Literal["mongodb", "memory"]
+    gemini: Literal["configured", "unconfigured"] = "unconfigured"
     authBoundary: str

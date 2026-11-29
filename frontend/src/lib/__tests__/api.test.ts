@@ -23,7 +23,8 @@ describe("OfferGuard typed API client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://127.0.0.1:8000/api/v1/reviewer/queue");
-    expect((init?.headers as Record<string, string>)["X-Demo-Role"]).toBe("Reviewer");
+    expect(init).toBeDefined();
+    expect((init!.headers as Record<string, string>)["X-Demo-Role"]).toBe("Reviewer");
   });
 
   it("throws ApiError with backend detail on non-2xx responses", async () => {

@@ -87,3 +87,25 @@ npm run dev
   cd backend
   .\.venv\Scripts\python.exe -m lib.seed
   ```
+
+## 6. Render Deployment Configuration
+
+### Backend Web Service
+- **Root Directory:** `backend`
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `uvicorn server:app --host 0.0.0.0 --port $PORT`
+- **Environment Variables:**
+  - `APP_ENV=production`
+  - `MONGO_URL=<MongoDB Atlas URI>`
+  - `DB_NAME=offerguard`
+  - `GEMINI_API_KEY=<Google Gemini API Key>`
+  - `GEMINI_MODEL=gemini-2.5-flash`
+  - `CORS_ORIGINS=https://<your-frontend-service>.onrender.com`
+  - `DEMO_SEED_ENABLED=true` *(set `false` once seeded or in real production)*
+
+### Frontend Static Site
+- **Root Directory:** `frontend`
+- **Build Command:** `npm install && npm run build`
+- **Publish Directory:** `dist`
+- **Environment Variables:** `VITE_API_BASE_URL=https://offerguard-api-10lu.onrender.com`
+- **Rewrite Rule (for SPA routes on refresh):** Source `/*` → Destination `/index.html` → Action `Rewrite`

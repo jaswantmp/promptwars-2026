@@ -53,6 +53,7 @@ export interface ApiHealthResponse {
   database: "connected" | "unconfigured" | "unavailable";
   databaseDetail: string | null;
   storageMode: "mongodb" | "memory";
+  gemini?: "configured" | "unconfigured";
   authBoundary: string;
 }
 
@@ -91,6 +92,9 @@ export interface ApiAnalyzeRequest {
 
 export interface ApiAnalyzeResponse {
   offer: ApiOfferResponse;
+  analysisMethod?: "gemini+deterministic" | "deterministic-only" | "deterministic-fallback";
+  geminiModel?: string | null;
+  fallbackReason?: string | null;
   integrityNote: string;
   aiDisclaimer: string;
 }

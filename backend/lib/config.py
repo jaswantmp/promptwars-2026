@@ -26,6 +26,7 @@ class Settings:
     app_tz: str
     demo_seed_enabled: bool = True
     gemini_api_key: str | None = field(default=None, repr=False)
+    gemini_model: str = "gemini-2.5-flash"
     secret_key: str | None = field(default=None, repr=False)
 
     @property
@@ -52,7 +53,7 @@ def get_settings() -> Settings:
         "CORS_ORIGINS",
         "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173",
     )
-    origins = [o.strip() for o in raw_origins.split(",") if o.strip() and o.strip() != "*"]
+    origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip() and o.strip() != "*"]
     if not origins:
         origins = [
             "http://localhost:3000",
@@ -78,5 +79,6 @@ def get_settings() -> Settings:
         app_tz=os.environ.get("APP_TZ", "UTC").strip() or "UTC",
         demo_seed_enabled=demo_seed_enabled,
         gemini_api_key=_optional_env("GEMINI_API_KEY"),
+        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
         secret_key=_optional_env("SECRET_KEY"),
     )

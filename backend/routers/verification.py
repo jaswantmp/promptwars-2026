@@ -8,13 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from lib.analyzer import (
     VERIFIABLE_FIELDS,
     analyze_offer,
+    assess_risk,
     build_confirmation,
     field_value_str,
     normalise_domain,
     utc_now_iso,
 )
 from lib.auth import ActorContext, get_actor_context, require_issuer
+from lib.config import get_settings
 from lib.dependencies import get_repo
+from lib.gemini import run_gemini_advisory_analysis
 from lib.repository import OfferGuardRepository, make_audit_event
 from models.schemas import (
     AnalyzeRequest,
@@ -60,6 +63,32 @@ async def analyze_document_endpoint(
         exclude_offer_id=target.id if target else None,
     )
 
+    # Optional Gemini advisory analysis (never overrides deterministic red flags or issuerStatus)
+    settings = get_settings()
+    analysis_method = "deterministic-only"
+    gemini_model: str | None = None
+    fallback_reason: str | None = None
+
+    if settings.gemini_enabled:
+        gem = run_gemini_advisory_analysis(
+            document_text=payload.documentText,
+            email_text=payload.emailText,
+            sender_email=payload.senderEmail,
+            fields=payload.fields,
+        )
+        if gem.used:
+            analysis_method = "gemini+deterministic"
+            gemini_model = gem.model
+            if gem.findings:
+                findings = [f for f in findings if f.id != "FND-OK-1"] + gem.findings
+                ai_risk = assess_risk(findings)
+            elif gem.risk_level and ai_risk == "Low":
+                ai_risk = gem.risk_level
+        else:
+            analysis_method = "deterministic-fallback"
+            gemini_model = gem.model
+            fallback_reason = gem.fallback_reason
+
     if target is not None:
         updated = target.model_copy(
             update={
@@ -102,10 +131,15 @@ async def analyze_document_endpoint(
             actor=actor.role,
             action="Analysis completed",
             related_record=saved.id,
-            description=f"Deterministic analysis completed for {saved.fields.offerId}: AI risk {saved.aiRisk}, Issuer {saved.issuerStatus}.",
+            description=f"Analysis ({analysis_method}) completed for {saved.fields.offerId}: AI risk {saved.aiRisk}, Issuer {saved.issuerStatus}.",
         )
     )
-    return AnalyzeResponse(offer=saved)
+    return AnalyzeResponse(
+        offer=saved,
+        analysisMethod=analysis_method,  # type: ignore[arg-type]
+        geminiModel=gemini_model,
+        fallbackReason=fallback_reason,
+    )
 
 
 @router.get("/{offer_id}", response_model=VerificationResponse, summary="Get issuer verification status for an offer")
