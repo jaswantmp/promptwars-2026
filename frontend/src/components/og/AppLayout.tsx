@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { EyeOff, FlaskConical } from "lucide-react";
 import { useDemo } from "@/state/DemoStore";
@@ -76,7 +76,15 @@ export function AppLayout() {
                 }
               />
             ) : (
-              <Outlet />
+              <Suspense
+                fallback={
+                  <div role="status" aria-live="polite" className="py-16 text-center text-sm text-slate-500">
+                    Loading page…
+                  </div>
+                }
+              >
+                <Outlet />
+              </Suspense>
             )}
           </main>
         </div>

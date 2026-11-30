@@ -1,17 +1,19 @@
+import { lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "@/components/og/AppLayout";
 import { Toaster } from "@/components/ui/sonner";
-import Dashboard from "@/pages/Dashboard";
-import Analysis from "@/pages/Analysis";
-import Offers from "@/pages/Offers";
-import OfferDetail from "@/pages/OfferDetail";
-import Verification from "@/pages/Verification";
-import Sharing from "@/pages/Sharing";
-import Reports from "@/pages/Reports";
-import Reviewer from "@/pages/Reviewer";
-import Activity from "@/pages/Activity";
-import Settings from "@/pages/Settings";
-import RecipientPreview from "@/pages/RecipientPreview";
+
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const Analysis = lazy(() => import("@/pages/Analysis"));
+const Offers = lazy(() => import("@/pages/Offers"));
+const OfferDetail = lazy(() => import("@/pages/OfferDetail"));
+const Verification = lazy(() => import("@/pages/Verification"));
+const Sharing = lazy(() => import("@/pages/Sharing"));
+const Reports = lazy(() => import("@/pages/Reports"));
+const Reviewer = lazy(() => import("@/pages/Reviewer"));
+const Activity = lazy(() => import("@/pages/Activity"));
+const Settings = lazy(() => import("@/pages/Settings"));
+const RecipientPreview = lazy(() => import("@/pages/RecipientPreview"));
 
 // All OfferGuard AI routes mount inside AppLayout; no login gate for the demo.
 export default function App() {

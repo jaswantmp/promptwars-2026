@@ -31,6 +31,7 @@ FindingType = Literal[
     "exact-match",
     "domain-mismatch",
     "blacklist-match",
+    "ai-observation",
     "consistent",
 ]
 FindingSource = Literal[

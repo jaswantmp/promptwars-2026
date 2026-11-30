@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from lib.analyzer import compute_grant_status, utc_now_iso
@@ -37,10 +37,26 @@ async def create_grant(
             detail=f"Offer '{payload.offerRecordId}' not found.",
         )
 
+    unconfirmed: list[str] = []
+    for name in payload.fields:
+        if name in ("fixedPay", "variablePay"):
+            ctc_decision = offer.fieldDecisions.get("ctc")
+            if offer.issuerStatus != "Confirmed" or ctc_decision is None or ctc_decision.status != "Confirmed":
+                unconfirmed.append(name)
+        else:
+            decision = offer.fieldDecisions.get(name)
+            if decision is None or decision.status != "Confirmed":
+                unconfirmed.append(name)
+    if unconfirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Only issuer-confirmed fields can be shared. Not confirmed: {', '.join(unconfirmed)}.",
+        )
+
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=payload.expiresInDays)
     grant = ShareGrantResponse(
-        id=f"GR-{uuid4().hex[:6].upper()}",
+        id=f"GR-{secrets.token_urlsafe(16)}",
         offerRecordId=offer.id,
         fields=payload.fields,
         recipient=payload.recipient.strip(),

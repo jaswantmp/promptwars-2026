@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -70,7 +71,8 @@ async def analyze_document_endpoint(
     fallback_reason: str | None = None
 
     if settings.gemini_enabled:
-        gem = run_gemini_advisory_analysis(
+        gem = await asyncio.to_thread(
+            run_gemini_advisory_analysis,
             document_text=payload.documentText,
             email_text=payload.emailText,
             sender_email=payload.senderEmail,

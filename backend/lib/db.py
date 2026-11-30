@@ -50,7 +50,8 @@ class DatabaseManager:
             await self.client.admin.command("ping")
             return "connected", None
         except Exception as exc:
-            return "unavailable", str(exc)
+            logger.warning("MongoDB ping failed: %s", exc)
+            return "unavailable", "MongoDB is unreachable; see server logs."
 
     async def ensure_indexes(self) -> None:
         if self.db is None:
