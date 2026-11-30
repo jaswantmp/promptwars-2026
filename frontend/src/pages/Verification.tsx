@@ -103,6 +103,7 @@ export default function Verification() {
                           {isIssuer && (
                             <div className="flex flex-wrap items-center gap-2">
                               <Input
+                                aria-label={`Dispute reason for ${FIELD_LABELS[field]}`}
                                 value={disputeReason[key] ?? ""}
                                 onChange={(e) => setDisputeReason((prev) => ({ ...prev, [key]: e.target.value }))}
                                 placeholder="Dispute reason (optional)"

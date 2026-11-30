@@ -10,7 +10,7 @@ import logging
 from typing import Literal
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
-from pymongo import DESCENDING, IndexModel
+from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from lib.config import get_settings
 
@@ -19,11 +19,23 @@ logger = logging.getLogger(__name__)
 DbHealthStatus = Literal["connected", "unconfigured", "unavailable"]
 
 INDEXES: dict[str, list[IndexModel]] = {
-    "offers": [IndexModel([("updated_at", DESCENDING)], name="offers_updated_desc")],
-    "grants": [IndexModel([("created_at", DESCENDING)], name="grants_created_desc")],
-    "reports": [IndexModel([("updated_at", DESCENDING)], name="reports_updated_desc")],
-    "blacklist": [IndexModel([("reviewed_at", DESCENDING)], name="blacklist_reviewed_desc")],
-    "audit_events": [IndexModel([("at", DESCENDING)], name="audit_at_desc")],
+    "offers": [
+        IndexModel([("namespace", ASCENDING), ("updatedAt", DESCENDING)], name="offers_ns_updated"),
+    ],
+    "grants": [
+        IndexModel([("namespace", ASCENDING), ("createdAt", DESCENDING)], name="grants_ns_created"),
+    ],
+    "reports": [
+        IndexModel([("namespace", ASCENDING), ("updatedAt", DESCENDING)], name="reports_ns_updated"),
+    ],
+    "blacklist": [
+        IndexModel([("namespace", ASCENDING), ("reviewedAt", DESCENDING)], name="blacklist_ns_reviewed"),
+    ],
+    "audit_events": [
+        IndexModel([("namespace", ASCENDING), ("at", DESCENDING)], name="audit_ns_at"),
+    ],
+    "users": [IndexModel([("email", ASCENDING)], name="users_email_unique", unique=True)],
+    "sessions": [IndexModel([("id", ASCENDING)], name="sessions_id_unique", unique=True)],
 }
 
 

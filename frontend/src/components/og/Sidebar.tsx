@@ -60,7 +60,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <div className="border-t border-[#1E293B] p-4 text-[11px] leading-relaxed text-slate-400">
         Demo view: <span className="font-semibold text-slate-200" data-testid="sidebar-role">{state.role}</span>
         <br />
-        Frontend-only prototype. No real verification.
+      Backend-connected · AI-assisted verification · Synthetic demo data
       </div>
     </div>
   );

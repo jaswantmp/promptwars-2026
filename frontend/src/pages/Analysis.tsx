@@ -92,7 +92,7 @@ export default function Analysis() {
         description="Upload an offer letter or choose a synthetic sample. Rules-based checks, simulated AI-style analysis and deterministic comparison produce an Offer Trust Record."
       />
       <Notice tone="amber" className="mb-6" testId="analysis-simulation-notice">
-        This frontend-only prototype does not parse PDFs or run AI. Every result comes from deterministic logic over synthetic sample documents. Uploaded files are mapped to the Genuine Offer sample; only the filename, type and size are used.
+        AI-assisted analysis provides advisory results, not a guarantee of offer authenticity. Demo uploads use synthetic sample data.
       </Notice>
 
       {errorMsg && (

@@ -33,5 +33,6 @@ async def health_check(
         databaseDetail=detail,
         storageMode="mongodb" if repo.mode == "mongodb" else "memory",
         gemini="configured" if settings.gemini_enabled else "unconfigured",
-        authBoundary="demo-header-boundary (not production auth)",
+        demoEnabled=settings.demo_mode_enabled,
+        authBoundary="server-session+csrf (demo-mode-isolated)" if settings.demo_mode_enabled else "server-session+csrf",
     )
