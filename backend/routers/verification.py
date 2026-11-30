@@ -1,7 +1,8 @@
-"""Offer analysis and simulated issuer verification endpoints."""
+"""Offer analysis and simulated issuer verification endpoints with namespace isolation."""
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -18,6 +19,7 @@ from lib.auth import ActorContext, get_actor_context, require_issuer
 from lib.config import get_settings
 from lib.dependencies import get_repo
 from lib.gemini import run_gemini_advisory_analysis
+from lib.ratelimit import rate_limit
 from lib.repository import OfferGuardRepository, make_audit_event
 from models.schemas import (
     AnalyzeRequest,
@@ -35,6 +37,7 @@ router = APIRouter(prefix="/api/v1/verification", tags=["Verification & Analysis
 @router.post(
     "/analyze",
     response_model=AnalyzeResponse,
+    dependencies=[Depends(rate_limit("verification_analyze", limit=20, window_seconds=60))],
     summary="Analyze an offer document deterministically",
     description="Evaluates fee clauses, salary arithmetic, prompt-injection attempts, SHA-256 duplicates, and confirmed-record mismatches. Never changes issuerStatus.",
 )
@@ -43,15 +46,17 @@ async def analyze_document_endpoint(
     actor: ActorContext = Depends(get_actor_context),
     repo: OfferGuardRepository = Depends(get_repo),
 ) -> AnalyzeResponse:
-    existing = await repo.list_offers()
-    blacklist = await repo.list_blacklist()
+    existing = await repo.list_offers(namespace=actor.namespace)
+    blacklist = await repo.list_blacklist(namespace=actor.namespace)
     now = utc_now_iso()
 
     target: OfferResponse | None = None
     if payload.offerId:
         target = await repo.get_offer(payload.offerId)
-        if target is None:
+        if target is None or target.namespace != actor.namespace:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Offer '{payload.offerId}' not found.")
+        if actor.mode == "registered" and target.ownerId != actor.user_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to re-analyze this offer.")
 
     content_hash, findings, comparisons, ai_risk = analyze_offer(
         document_text=payload.documentText,
@@ -63,14 +68,14 @@ async def analyze_document_endpoint(
         exclude_offer_id=target.id if target else None,
     )
 
-    # Optional Gemini advisory analysis (never overrides deterministic red flags or issuerStatus)
     settings = get_settings()
     analysis_method = "deterministic-only"
     gemini_model: str | None = None
     fallback_reason: str | None = None
 
     if settings.gemini_enabled:
-        gem = run_gemini_advisory_analysis(
+        gem = await asyncio.to_thread(
+            run_gemini_advisory_analysis,
             document_text=payload.documentText,
             email_text=payload.emailText,
             sender_email=payload.senderEmail,
@@ -104,13 +109,15 @@ async def analyze_document_endpoint(
         record_id = f"REC-{uuid4().hex[:6].upper()}"
         offer = OfferResponse(
             id=record_id,
+            namespace=actor.namespace,
+            ownerId=actor.user_id,
             label=payload.label,
             fileName=payload.fileName,
             fileType="application/pdf",
             fileSize=len(payload.documentText.encode("utf-8")),
             uploadedAt=now,
             updatedAt=now,
-            uploadedBy=actor.role,
+            uploadedBy=actor.actor_id,
             senderEmail=payload.senderEmail,
             contentHash=content_hash,
             companyDomain=normalise_domain(payload.fields.senderDomain),
@@ -128,10 +135,12 @@ async def analyze_document_endpoint(
 
     await repo.append_audit_event(
         make_audit_event(
-            actor=actor.role,
+            actor=actor.actor_id,
             action="Analysis completed",
             related_record=saved.id,
             description=f"Analysis ({analysis_method}) completed for {saved.fields.offerId}: AI risk {saved.aiRisk}, Issuer {saved.issuerStatus}.",
+            namespace=actor.namespace,
+            owner_id=actor.user_id,
         )
     )
     return AnalyzeResponse(
@@ -143,10 +152,16 @@ async def analyze_document_endpoint(
 
 
 @router.get("/{offer_id}", response_model=VerificationResponse, summary="Get issuer verification status for an offer")
-async def get_verification(offer_id: str, repo: OfferGuardRepository = Depends(get_repo)) -> VerificationResponse:
+async def get_verification(
+    offer_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    repo: OfferGuardRepository = Depends(get_repo),
+) -> VerificationResponse:
     offer = await repo.get_offer(offer_id)
-    if offer is None:
+    if offer is None or offer.namespace != actor.namespace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Offer '{offer_id}' not found.")
+    if actor.mode == "registered" and actor.role == "Candidate" and offer.ownerId != actor.user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view this verification.")
     return VerificationResponse(
         offerId=offer.id,
         issuerStatus=offer.issuerStatus,
@@ -164,8 +179,10 @@ async def request_verification(
     repo: OfferGuardRepository = Depends(get_repo),
 ) -> VerificationResponse:
     offer = await repo.get_offer(offer_id)
-    if offer is None:
+    if offer is None or offer.namespace != actor.namespace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Offer '{offer_id}' not found.")
+    if actor.mode == "registered" and offer.ownerId != actor.user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the offer owner can request verification.")
     if offer.issuerStatus != "Unverified":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -177,7 +194,7 @@ async def request_verification(
         id=f"{offer.id}-V{len(offer.verificationHistory) + 1}",
         at=now,
         action="Verification requested",
-        actor=actor.role,
+        actor=actor.actor_id,
         detail=f"Verification request sent to {offer.fields.company} HR desk (simulated issuer).",
     )
     updated = offer.model_copy(
@@ -190,10 +207,12 @@ async def request_verification(
     saved = await repo.save_offer(updated)
     await repo.append_audit_event(
         make_audit_event(
-            actor=actor.role,
+            actor=actor.actor_id,
             action="Verification requested",
             related_record=saved.id,
             description=f"Issuer verification requested for {saved.fields.offerId}.",
+            namespace=actor.namespace,
+            owner_id=actor.user_id,
         )
     )
     return VerificationResponse(
@@ -218,8 +237,14 @@ async def decide_verification_field(
     repo: OfferGuardRepository = Depends(get_repo),
 ) -> VerificationResponse:
     offer = await repo.get_offer(offer_id)
-    if offer is None:
+    if offer is None or offer.namespace != actor.namespace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Offer '{offer_id}' not found.")
+    if actor.mode == "registered" and actor.company:
+        if offer.fields.company.strip().lower() != actor.company.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Company / HR accounts may only verify offers for their own company.",
+            )
     if offer.issuerStatus not in ("Pending", "Unverified"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -227,7 +252,7 @@ async def decide_verification_field(
         )
 
     now = utc_now_iso()
-    issuer_name = f"{offer.fields.company} HR desk (simulated issuer)"
+    issuer_name = f"{offer.fields.company} HR desk ({'verified' if actor.mode == 'registered' else 'simulated'} issuer)"
     decisions = dict(offer.fieldDecisions)
     decisions[payload.field] = FieldDecision(
         status=payload.decision,
@@ -283,10 +308,12 @@ async def decide_verification_field(
     saved = await repo.save_offer(updated)
     await repo.append_audit_event(
         make_audit_event(
-            actor=actor.role,
+            actor=actor.actor_id,
             action="Issuer field confirmed" if payload.decision == "Confirmed" else "Issuer field disputed",
             related_record=saved.id,
             description=detail,
+            namespace=actor.namespace,
+            owner_id=saved.ownerId,
         )
     )
     return VerificationResponse(

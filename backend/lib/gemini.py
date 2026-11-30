@@ -17,7 +17,7 @@ from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
 from lib.config import get_settings
-from models.schemas import ExtractedFields, Finding, RiskLevel, Severity
+from models.schemas import ExtractedFields, Finding, FindingType, RiskLevel, Severity
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,30 @@ class GeminiAssessment:
     fallback_reason: str | None = None
 
 
+_FINDING_TYPE_KEYWORDS: tuple[tuple[FindingType, tuple[str, ...]], ...] = (
+    ("prompt-injection", ("inject", "ignore previous", "embedded instruction", "mark as genuine", "override")),
+    ("fee-request", ("fee", "deposit", "advance payment", "registration charge", "upi")),
+    ("salary-arithmetic", ("ctc", "salary", "compensation", "fixed pay", "variable pay", "component")),
+    ("domain-mismatch", ("domain", "sender", "free-mail", "freemail", "email address", "gmail")),
+)
+
+
+def classify_finding_type(item: GeminiFindingItem) -> FindingType:
+    """Map a Gemini finding to a known finding type from its own text."""
+    if item.severity == "Info":
+        return "consistent"
+    haystack = f"{item.title} {item.reference} {item.explanation}".lower()
+    for finding_type, keywords in _FINDING_TYPE_KEYWORDS:
+        if any(keyword in haystack for keyword in keywords):
+            return finding_type
+    return "ai-observation"
+
+
+def _neutralise_delimiters(text: str) -> str:
+    """Stop untrusted text from closing the prompt's data tags and escaping them."""
+    return re.sub(r"</?\s*untrusted_[a-z_]*\s*>", "[removed-tag]", text, flags=re.I)
+
+
 def _redact_secrets(text: str) -> str:
     return re.sub(r"([?&]key=)[^&\s]+", r"\1[REDACTED]", text, flags=re.I)
 
@@ -83,8 +107,8 @@ def _build_prompt(
         f"- Total CTC: INR {fields.ctc:,.0f}\n"
         f"- Sender Domain: {fields.senderDomain}\n"
         f"- Sender Email: {sender_email or '(not provided)'}\n\n"
-        f"<untrusted_email>\n{email_text[:4000]}\n</untrusted_email>\n\n"
-        f"<untrusted_offer_document>\n{document_text[:12000]}\n</untrusted_offer_document>"
+        f"<untrusted_email>\n{_neutralise_delimiters(email_text[:4000])}\n</untrusted_email>\n\n"
+        f"<untrusted_offer_document>\n{_neutralise_delimiters(document_text[:12000])}\n</untrusted_offer_document>"
     )
 
 
@@ -183,7 +207,7 @@ def run_gemini_advisory_analysis(
     findings = [
         Finding(
             id=f"FND-GEM-{idx + 1}",
-            type="consistent" if item.severity == "Info" else "salary-arithmetic" if "ctc" in item.reference.lower() else "domain-mismatch",
+            type=classify_finding_type(item),
             title=item.title,
             severity=item.severity,
             source="Gemini AI analysis (advisory)",

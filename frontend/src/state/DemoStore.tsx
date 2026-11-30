@@ -1,5 +1,5 @@
 // Central state: syncs with FastAPI backend when reachable, with explicit synthetic DemoStore fallback.
-import { createContext, useCallback, useContext, useEffect, useReducer, useState, type Dispatch, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState, type Dispatch, type ReactNode } from "react";
 import type {
   AuditEvent,
   ConsentGrant,
@@ -33,8 +33,11 @@ import {
   mapApiGrantToGrant,
   mapApiOfferToRecord,
   offerGuardApi,
+  setClientCsrfToken,
+  type ApiAuthSessionResponse,
   type ApiHealthResponse,
 } from "@/lib/api";
+import { queryClient } from "@/lib/queryClient";
 import { SAMPLES } from "@/lib/samples";
 import { buildSeedState, SEQ_START, STATE_VERSION } from "@/lib/seed";
 
@@ -398,6 +401,14 @@ export interface DemoActions {
   }) => Promise<void>;
 }
 
+export interface AuthActions {
+  login: (email: string, password: string) => Promise<DemoRole>;
+  register: (name: string, email: string, password: string) => Promise<DemoRole>;
+  enterDemo: (role: "Candidate" | "Company / HR" | "Reviewer") => Promise<DemoRole>;
+  switchDemoRole: (role: DemoRole) => Promise<void>;
+  logout: () => Promise<void>;
+}
+
 interface DemoCtx {
   state: DemoState;
   dispatch: Dispatch<Action>;
@@ -406,8 +417,11 @@ interface DemoCtx {
   backendHealth: ApiHealthResponse | null;
   backendError: string | null;
   isLoading: boolean;
-  refreshFromBackend: () => Promise<void>;
+  authSession: ApiAuthSessionResponse | null;
+  hasEnteredApp: boolean;
+  refreshFromBackend: (roleOverride?: DemoRole) => Promise<void>;
   actions: DemoActions;
+  authActions: AuthActions;
 }
 
 const DemoContext = createContext<DemoCtx | null>(null);
@@ -420,34 +434,59 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const [backendHealth, setBackendHealth] = useState<ApiHealthResponse | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [authSession, setAuthSession] = useState<ApiAuthSessionResponse | null>(null);
+  const [hasEnteredApp, setHasEnteredApp] = useState<boolean>(false);
+
+  const hydrateSessionData = useCallback(async (session: ApiAuthSessionResponse) => {
+    setClientCsrfToken(session.csrfToken);
+    setAuthSession(session);
+    const activeRole = session.user?.role ?? "Candidate";
+    dispatch({ type: "SET_ROLE", role: activeRole });
+
+    const [offersApi, grantsApi, reportsApi, auditApi] = await Promise.all([
+      offerGuardApi.listOffers(),
+      offerGuardApi.listGrants(),
+      offerGuardApi.listReports(),
+      offerGuardApi.listActivity(),
+    ]);
+    const blacklistApi =
+      activeRole === "Reviewer"
+        ? (await offerGuardApi.getReviewerQueue("Reviewer")).blacklist
+        : [];
+
+    dispatch({
+      type: "SYNC_BACKEND",
+      offers: offersApi.map(mapApiOfferToRecord),
+      grants: grantsApi.map(mapApiGrantToGrant),
+      reports: reportsApi,
+      audit: auditApi.map(mapApiAuditEvent),
+      blacklist: blacklistApi,
+    });
+    setHasEnteredApp(true);
+  }, []);
 
   const refreshFromBackend = useCallback(async (roleOverride?: DemoRole) => {
-    const activeRole = roleOverride ?? state.role;
     setIsLoading(true);
     try {
-      const health = await offerGuardApi.health();
-      const [offersApi, grantsApi, reportsApi, auditApi] = await Promise.all([
-        offerGuardApi.listOffers(),
-        offerGuardApi.listGrants(),
-        offerGuardApi.listReports(),
-        offerGuardApi.listActivity(),
-      ]);
-      const blacklistApi =
-        activeRole === "Reviewer"
-          ? (await offerGuardApi.getReviewerQueue("Reviewer")).blacklist
-          : [];
-
-      dispatch({
-        type: "SYNC_BACKEND",
-        offers: offersApi.map(mapApiOfferToRecord),
-        grants: grantsApi.map(mapApiGrantToGrant),
-        reports: reportsApi,
-        audit: auditApi.map(mapApiAuditEvent),
-        blacklist: blacklistApi,
-      });
+      const [health, session] = await Promise.all([offerGuardApi.health(), offerGuardApi.auth.me()]);
       setBackendHealth(health);
       setBackendError(null);
       setDataMode("backend");
+      setAuthSession(session);
+      setClientCsrfToken(session.csrfToken);
+
+      if (session.mode === "anonymous") {
+        setHasEnteredApp(false);
+        return;
+      }
+
+      if (roleOverride && session.mode === "demo" && roleOverride !== session.user?.role && roleOverride !== "Recipient Preview") {
+        const nextSession = await offerGuardApi.auth.enterDemo(roleOverride);
+        await hydrateSessionData(nextSession);
+        return;
+      }
+
+      await hydrateSessionData(session);
     } catch (err) {
       setBackendHealth(null);
       setBackendError(err instanceof Error ? err.message : "Backend unreachable");
@@ -455,11 +494,80 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
-  }, [state.role]);
+  }, [hydrateSessionData]);
 
   useEffect(() => {
     void refreshFromBackend();
   }, [refreshFromBackend]);
+
+  const authActions: AuthActions = useMemo(
+    () => ({
+      login: async (email, password) => {
+        const session = await offerGuardApi.auth.login(email, password);
+        queryClient.clear();
+        setDataMode("backend");
+        await hydrateSessionData(session);
+        return session.user?.role ?? "Candidate";
+      },
+      register: async (name, email, password) => {
+        const session = await offerGuardApi.auth.register(name, email, password);
+        queryClient.clear();
+        setDataMode("backend");
+        await hydrateSessionData(session);
+        return session.user?.role ?? "Candidate";
+      },
+      enterDemo: async (role) => {
+        if (dataMode === "demo-fallback") {
+          dispatch({ type: "SET_ROLE", role });
+          setAuthSession({
+            authenticated: false,
+            mode: "demo",
+            namespace: "demo",
+            user: { id: "demo-user", email: "demo@offerguard.demo", name: `${role} (Demo)`, role },
+            demoEnabled: true,
+            csrfToken: null,
+          });
+          setHasEnteredApp(true);
+          return role;
+        }
+        const session = await offerGuardApi.auth.enterDemo(role);
+        queryClient.clear();
+        setDataMode("backend");
+        await hydrateSessionData(session);
+        return session.user?.role ?? role;
+      },
+      switchDemoRole: async (role) => {
+        if (authSession?.mode === "registered") return;
+        if (role === "Recipient Preview") {
+          dispatch({ type: "SET_ROLE", role });
+          return;
+        }
+        if (dataMode === "demo-fallback") {
+          dispatch({ type: "SET_ROLE", role });
+          return;
+        }
+        const session = await offerGuardApi.auth.enterDemo(role);
+        await hydrateSessionData(session);
+      },
+      logout: async () => {
+        if (dataMode === "backend") {
+          await offerGuardApi.auth.logout().catch(() => undefined);
+        }
+        setClientCsrfToken(null);
+        queryClient.clear();
+        setAuthSession({
+          authenticated: false,
+          mode: "anonymous",
+          namespace: null,
+          user: null,
+          demoEnabled: backendHealth?.demoEnabled ?? true,
+          csrfToken: null,
+        });
+        setHasEnteredApp(false);
+      },
+    }),
+    [authSession?.mode, backendHealth?.demoEnabled, dataMode, hydrateSessionData],
+  );
 
   useEffect(() => {
     if (dataMode !== "demo-fallback") return;
@@ -486,140 +594,143 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, [dataMode]);
 
-  const actions: DemoActions = {
-    analyzeOffer: async ({ sampleKey, file, senderEmail, emailText }) => {
-      if (dataMode === "backend") {
-        const tpl = SAMPLES[sampleKey];
-        const res = await offerGuardApi.analyzeOffer(
-          {
-            label: tpl.label,
-            fileName: file?.name ?? tpl.fileName,
-            senderEmail: senderEmail || tpl.senderEmail,
-            emailText: emailText || tpl.emailText,
-            documentText: tpl.documentText,
-            fields: tpl.fields,
-          },
-          state.role,
-        );
-        await refreshFromBackend();
-        return mapApiOfferToRecord(res.offer);
-      }
-      const out = analyseDocument(
-        { recordId: nextId("REC", state.seq), sampleKey: file ? "genuine" : sampleKey, at: nowIso(), uploadedBy: state.role, file, senderEmail, emailText },
-        { offers: state.offers, blacklist: state.blacklist },
-      );
-      dispatch({ type: "ADD_OFFER", record: out.record, events: out.events });
-      return out.record;
-    },
-
-    requestVerification: async (recordId) => {
-      if (dataMode === "backend") {
-        await offerGuardApi.requestVerification(recordId, state.role);
-        await refreshFromBackend();
-        return;
-      }
-      dispatch({ type: "REQUEST_VERIFICATION", recordId, at: nowIso() });
-    },
-
-    decideField: async (recordId, field, decision, reason) => {
-      if (dataMode === "backend") {
-        await offerGuardApi.decideVerification(recordId, { field, decision, reason, finalise: false }, state.role);
-        await refreshFromBackend();
-        return;
-      }
-      dispatch({ type: "DECIDE_FIELD", recordId, field, decision, reason, at: nowIso() });
-    },
-
-    confirmRemainingAndFinalise: async (recordId) => {
-      if (dataMode === "backend") {
-        const offer = state.offers.find((o) => o.id === recordId);
-        if (!offer) throw new Error(`Offer '${recordId}' not found.`);
-        const remaining = VERIFIABLE_FIELDS.filter((k) => !offer.fieldDecisions[k]);
-        for (let i = 0; i < remaining.length; i++) {
-          const isLast = i === remaining.length - 1;
-          await offerGuardApi.decideVerification(
-            recordId,
-            { field: remaining[i], decision: "Confirmed", reason: null, finalise: isLast },
-            state.role,
-          );
-        }
-        if (remaining.length === 0) {
-          const lastField = VERIFIABLE_FIELDS[VERIFIABLE_FIELDS.length - 1];
-          const existingDecision = offer.fieldDecisions[lastField];
-          await offerGuardApi.decideVerification(
-            recordId,
+  const actions: DemoActions = useMemo(
+    () => ({
+      analyzeOffer: async ({ sampleKey, file, senderEmail, emailText }) => {
+        if (dataMode === "backend") {
+          const tpl = SAMPLES[sampleKey];
+          const res = await offerGuardApi.analyzeOffer(
             {
-              field: lastField,
-              decision: existingDecision?.status ?? "Confirmed",
-              reason: existingDecision?.reason ?? null,
-              finalise: true,
+              label: tpl.label,
+              fileName: file?.name ?? tpl.fileName,
+              senderEmail: senderEmail || tpl.senderEmail,
+              emailText: emailText || tpl.emailText,
+              documentText: tpl.documentText,
+              fields: tpl.fields,
             },
             state.role,
           );
+          await refreshFromBackend();
+          return mapApiOfferToRecord(res.offer);
         }
-        await refreshFromBackend();
-        return;
-      }
-      const at = nowIso();
-      dispatch({ type: "CONFIRM_REMAINING", recordId, at });
-      dispatch({ type: "FINALISE_REVIEW", recordId, at });
-    },
-
-    createGrant: async (input) => {
-      if (dataMode === "backend") {
-        const created = await offerGuardApi.createGrant(input, state.role);
-        await refreshFromBackend();
-        return mapApiGrantToGrant(created);
-      }
-      const createdAt = nowIso();
-      const expiresAt = new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString();
-      const grant: ConsentGrant = {
-        id: nextId("GR", state.seq),
-        offerRecordId: input.offerRecordId,
-        fields: input.fields,
-        recipient: input.recipient,
-        purpose: input.purpose,
-        createdAt,
-        expiresAt,
-        revokedAt: null,
-      };
-      dispatch({ type: "CREATE_GRANT", grant });
-      return grant;
-    },
-
-    revokeGrant: async (grantId) => {
-      if (dataMode === "backend") {
-        await offerGuardApi.revokeGrant(grantId, state.role);
-        await refreshFromBackend();
-        return;
-      }
-      dispatch({ type: "REVOKE_GRANT", grantId, at: nowIso() });
-    },
-
-    submitReport: async (draft) => {
-      if (dataMode === "backend") {
-        const created = await offerGuardApi.createReport(draft, state.role);
-        await refreshFromBackend();
-        return created;
-      }
-      const report = buildReport(draft, nextId("RPT", state.seq), nowIso(), state.role, state.offers);
-      dispatch({ type: "SUBMIT_REPORT", report });
-      return report;
-    },
-
-    reviewerAction: async ({ reportId, kind, note, approved, addToBlacklist }) => {
-      if (dataMode === "backend") {
-        await offerGuardApi.decideReport(
-          reportId,
-          { action: kind, note, approved, addToBlacklist },
-          state.role,
+        const out = analyseDocument(
+          { recordId: nextId("REC", state.seq), sampleKey: file ? "genuine" : sampleKey, at: nowIso(), uploadedBy: state.role, file, senderEmail, emailText },
+          { offers: state.offers, blacklist: state.blacklist },
         );
-        await refreshFromBackend("Reviewer");
-        return;
-      }
-      dispatch({ type: "REVIEW_ACTION", reportId, kind, note, at: nowIso(), approved, addToBlacklist });
-    },
-  };
+        dispatch({ type: "ADD_OFFER", record: out.record, events: out.events });
+        return out.record;
+      },
+
+      requestVerification: async (recordId) => {
+        if (dataMode === "backend") {
+          await offerGuardApi.requestVerification(recordId, state.role);
+          await refreshFromBackend();
+          return;
+        }
+        dispatch({ type: "REQUEST_VERIFICATION", recordId, at: nowIso() });
+      },
+
+      decideField: async (recordId, field, decision, reason) => {
+        if (dataMode === "backend") {
+          await offerGuardApi.decideVerification(recordId, { field, decision, reason, finalise: false }, state.role);
+          await refreshFromBackend();
+          return;
+        }
+        dispatch({ type: "DECIDE_FIELD", recordId, field, decision, reason, at: nowIso() });
+      },
+
+      confirmRemainingAndFinalise: async (recordId) => {
+        if (dataMode === "backend") {
+          const offer = state.offers.find((o) => o.id === recordId);
+          if (!offer) throw new Error(`Offer '${recordId}' not found.`);
+          const remaining = VERIFIABLE_FIELDS.filter((k) => !offer.fieldDecisions[k]);
+          for (let i = 0; i < remaining.length; i++) {
+            const isLast = i === remaining.length - 1;
+            await offerGuardApi.decideVerification(
+              recordId,
+              { field: remaining[i], decision: "Confirmed", reason: null, finalise: isLast },
+              state.role,
+            );
+          }
+          if (remaining.length === 0) {
+            const lastField = VERIFIABLE_FIELDS[VERIFIABLE_FIELDS.length - 1];
+            const existingDecision = offer.fieldDecisions[lastField];
+            await offerGuardApi.decideVerification(
+              recordId,
+              {
+                field: lastField,
+                decision: existingDecision?.status ?? "Confirmed",
+                reason: existingDecision?.reason ?? null,
+                finalise: true,
+              },
+              state.role,
+            );
+          }
+          await refreshFromBackend();
+          return;
+        }
+        const at = nowIso();
+        dispatch({ type: "CONFIRM_REMAINING", recordId, at });
+        dispatch({ type: "FINALISE_REVIEW", recordId, at });
+      },
+
+      createGrant: async (input) => {
+        if (dataMode === "backend") {
+          const created = await offerGuardApi.createGrant(input, state.role);
+          await refreshFromBackend();
+          return mapApiGrantToGrant(created);
+        }
+        const createdAt = nowIso();
+        const expiresAt = new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString();
+        const grant: ConsentGrant = {
+          id: nextId("GR", state.seq),
+          offerRecordId: input.offerRecordId,
+          fields: input.fields,
+          recipient: input.recipient,
+          purpose: input.purpose,
+          createdAt,
+          expiresAt,
+          revokedAt: null,
+        };
+        dispatch({ type: "CREATE_GRANT", grant });
+        return grant;
+      },
+
+      revokeGrant: async (grantId) => {
+        if (dataMode === "backend") {
+          await offerGuardApi.revokeGrant(grantId, state.role);
+          await refreshFromBackend();
+          return;
+        }
+        dispatch({ type: "REVOKE_GRANT", grantId, at: nowIso() });
+      },
+
+      submitReport: async (draft) => {
+        if (dataMode === "backend") {
+          const created = await offerGuardApi.createReport(draft, state.role);
+          await refreshFromBackend();
+          return created;
+        }
+        const report = buildReport(draft, nextId("RPT", state.seq), nowIso(), state.role, state.offers);
+        dispatch({ type: "SUBMIT_REPORT", report });
+        return report;
+      },
+
+      reviewerAction: async ({ reportId, kind, note, approved, addToBlacklist }) => {
+        if (dataMode === "backend") {
+          await offerGuardApi.decideReport(
+            reportId,
+            { action: kind, note, approved, addToBlacklist },
+            state.role,
+          );
+          await refreshFromBackend("Reviewer");
+          return;
+        }
+        dispatch({ type: "REVIEW_ACTION", reportId, kind, note, at: nowIso(), approved, addToBlacklist });
+      },
+    }),
+    [dataMode, refreshFromBackend, state.blacklist, state.offers, state.role, state.seq],
+  );
 
   return (
     <DemoContext.Provider
@@ -631,8 +742,11 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         backendHealth,
         backendError,
         isLoading,
+        authSession,
+        hasEnteredApp,
         refreshFromBackend,
         actions,
+        authActions,
       }}
     >
       {children}

@@ -1,21 +1,24 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bell, Menu, Search } from "lucide-react";
+import { Bell, LogOut, Menu, Search } from "lucide-react";
 import type { DemoRole } from "@/lib/types";
 import { DEMO_ROLES } from "@/lib/types";
 import { normaliseOfferId } from "@/lib/analysis";
 import { relativeTime } from "@/lib/format";
 import { nowIso, useDemo } from "@/state/DemoStore";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Button } from "@/components/ui/button";
 import { recordLink } from "./ActivityTimeline";
 import { selectClass } from "./Primitives";
 
 export function Topbar({ onMenu }: { onMenu: () => void }) {
-  const { state, dispatch } = useDemo();
+  const { state, dispatch, authSession, authActions } = useDemo();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [focused, setFocused] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+
+  const isRegistered = authSession?.mode === "registered";
 
   const results = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -37,7 +40,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
   const latest = [...state.audit].reverse().slice(0, 6);
 
   const changeRole = (role: DemoRole) => {
-    dispatch({ type: "SET_ROLE", role });
+    void authActions.switchDemoRole(role);
     if (role === "Recipient Preview") navigate("/recipient-preview");
   };
 
@@ -58,6 +61,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
         <input
           data-testid="global-search-input"
+          aria-label="Search offer ID, candidate, company or report"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => setFocused(true)}
@@ -139,16 +143,55 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
             </button>
           </PopoverContent>
         </Popover>
-        <label className="flex items-center gap-2">
-          <span className="hidden text-xs font-medium text-slate-500 md:inline">Demo view</span>
-          <select data-testid="role-selector" aria-label="Demo role selector" value={state.role} onChange={(e) => changeRole(e.target.value as DemoRole)} className={`${selectClass} max-w-[150px] font-medium`}>
-            {DEMO_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </label>
+        {isRegistered ? (
+          <div className="flex items-center gap-2">
+            <span
+              data-testid="registered-role-badge"
+              className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900"
+            >
+              {authSession?.user?.role ?? state.role}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="topbar-entry-button"
+              onClick={() => navigate("/login")}
+            >
+              Demo / Account
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="topbar-logout-button"
+              onClick={() => {
+                void authActions.logout().then(() => navigate("/login"));
+              }}
+            >
+              <LogOut className="size-3.5" /> Sign out
+            </Button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2">
+              <span className="hidden text-xs font-medium text-slate-500 md:inline">Demo view</span>
+              <select data-testid="role-selector" aria-label="Demo role selector" value={state.role} onChange={(e) => changeRole(e.target.value as DemoRole)} className={`${selectClass} max-w-[150px] font-medium`}>
+                {DEMO_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="topbar-entry-button"
+              onClick={() => navigate("/login")}
+            >
+              Login / Switch
+            </Button>
+          </div>
+        )}
       </div>
     </header>
   );

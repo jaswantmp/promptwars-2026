@@ -21,7 +21,7 @@ export default function Settings() {
       />
 
       <Notice tone="amber">
-        This is a frontend-only prototype using synthetic data. No real employer verification, authentication or external API calls occur.
+        Backend-connected application with registered sessions and demo workflows. Demo Mode uses synthetic data.
       </Notice>
 
       <div className="grid gap-6 md:grid-cols-2">

@@ -30,6 +30,7 @@ export default function Activity() {
         title={`Audit events (${events.length})`}
         actions={
           <Input
+            aria-label="Filter audit events"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Filter by action, record ID or actor"

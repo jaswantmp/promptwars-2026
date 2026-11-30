@@ -24,11 +24,11 @@ router = APIRouter(prefix="/api/v1/reviewer", tags=["Reviewer Console"])
 
 @router.get("/queue", response_model=ReviewerQueueResponse, summary="Get reviewer queue and blacklist")
 async def get_reviewer_queue(
-    _actor: ActorContext = Depends(require_reviewer),
+    actor: ActorContext = Depends(require_reviewer),
     repo: OfferGuardRepository = Depends(get_repo),
 ) -> ReviewerQueueResponse:
-    reports = await repo.list_reports()
-    blacklist = await repo.list_blacklist()
+    reports = await repo.list_reports(namespace=actor.namespace)
+    blacklist = await repo.list_blacklist(namespace=actor.namespace)
     return ReviewerQueueResponse(reports=reports, blacklist=blacklist)
 
 
@@ -44,7 +44,7 @@ async def decide_report(
     repo: OfferGuardRepository = Depends(get_repo),
 ) -> FraudReportResponse:
     report = await repo.get_report(report_id)
-    if report is None:
+    if report is None or report.namespace != actor.namespace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Report '{report_id}' not found.")
 
     now = utc_now_iso()
@@ -85,7 +85,7 @@ async def decide_report(
         action_label = "Moved Under review -> Dismissed"
 
     elif payload.action == "confirm":
-        all_reports = await repo.list_reports()
+        all_reports = await repo.list_reports(namespace=actor.namespace)
         ok, reasons = can_confirm_fraud(report, all_reports, payload.approved)
         if not ok:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=" ".join(reasons))
@@ -94,7 +94,7 @@ async def decide_report(
         action_label = "Moved Under review -> Confirmed fraud (reviewer approved)"
 
         if payload.addToBlacklist:
-            existing_bl = await repo.list_blacklist()
+            existing_bl = await repo.list_blacklist(namespace=actor.namespace)
             known = {(e.type, e.normalised) for b in existing_bl for e in b.entities}
             new_entities = [
                 e
@@ -105,6 +105,7 @@ async def decide_report(
                 links = link_reports(report, all_reports)
                 entry = BlacklistEntryResponse(
                     id=f"BL-{uuid4().hex[:6].upper()}",
+                    namespace=actor.namespace,
                     entities=new_entities,
                     caseIds=[report.id, *links],
                     evidence=note or f"Reviewed case {report.id} with corroborating evidence.",
@@ -115,10 +116,12 @@ async def decide_report(
                 await repo.save_blacklist_entry(entry)
                 await repo.append_audit_event(
                     make_audit_event(
-                        actor=actor.role,
+                        actor=actor.actor_id,
                         action="Blacklist entry added",
                         related_record=entry.id,
                         description=f"Published {len(new_entities)} entity/entities from {report.id}.",
+                        namespace=actor.namespace,
+                        owner_id=report.ownerId,
                     )
                 )
 
@@ -143,7 +146,7 @@ async def decide_report(
         ReviewEntry(
             id=f"{report.id}-H{len(report.history) + 1}",
             at=now,
-            actor=actor.role,
+            actor=actor.actor_id,
             action=action_label,
             note=note,
         ),
@@ -152,10 +155,12 @@ async def decide_report(
     saved = await repo.save_report(next_report)
     await repo.append_audit_event(
         make_audit_event(
-            actor=actor.role,
+            actor=actor.actor_id,
             action="Reviewer action recorded",
             related_record=saved.id,
             description=f"{action_label}{f' — {note}' if note else ''}",
+            namespace=actor.namespace,
+            owner_id=saved.ownerId,
         )
     )
     return saved

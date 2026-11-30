@@ -122,6 +122,7 @@ export default function Reviewer() {
               {isReviewer && (
                 <div className="space-y-3 rounded-md border border-slate-200 p-3">
                   <Input
+                    aria-label="Reviewer note or right-of-reply response"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     placeholder="Reviewer note or right-of-reply response..."

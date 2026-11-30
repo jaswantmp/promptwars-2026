@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+Namespace = Literal["demo", "registered"]
+AuthMode = Literal["registered", "demo", "anonymous"]
 IssuerStatus = Literal["Unverified", "Pending", "Confirmed", "Disputed"]
 RiskLevel = Literal["Low", "Medium", "High"]
 Severity = Literal["Info", "Low", "Medium", "High"]
@@ -31,6 +33,7 @@ FindingType = Literal[
     "exact-match",
     "domain-mismatch",
     "blacklist-match",
+    "ai-observation",
     "consistent",
 ]
 FindingSource = Literal[
@@ -126,6 +129,8 @@ class OfferUpdate(BaseModel):
 
 class OfferResponse(BaseModel):
     id: str
+    namespace: Namespace = "demo"
+    ownerId: str = "demo-user"
     label: str
     fileName: str
     fileType: str
@@ -197,6 +202,8 @@ class ShareGrantCreate(BaseModel):
 
 class ShareGrantResponse(BaseModel):
     id: str
+    namespace: Namespace = "demo"
+    ownerId: str = "demo-user"
     offerRecordId: str
     fields: list[ShareField]
     recipient: str
@@ -257,6 +264,8 @@ class AppealRecord(BaseModel):
 
 class FraudReportResponse(BaseModel):
     id: str
+    namespace: Namespace = "demo"
+    ownerId: str = "demo-user"
     offerId: str
     linkedRecordId: str
     domain: str
@@ -293,6 +302,7 @@ class ReviewerDecisionRequest(BaseModel):
 
 class BlacklistEntryResponse(BaseModel):
     id: str
+    namespace: Namespace = "demo"
     entities: list[Entity]
     caseIds: list[str]
     evidence: str
@@ -308,6 +318,8 @@ class ReviewerQueueResponse(BaseModel):
 
 class AuditEventResponse(BaseModel):
     id: str
+    namespace: Namespace = "demo"
+    ownerId: str = "demo-user"
     at: str
     actor: str
     action: str
@@ -322,4 +334,76 @@ class HealthResponse(BaseModel):
     databaseDetail: str | None = None
     storageMode: Literal["mongodb", "memory"]
     gemini: Literal["configured", "unconfigured"] = "unconfigured"
+    demoEnabled: bool = True
     authBoundary: str
+
+
+class UserPublic(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: DemoRole
+    company: str | None = None
+
+
+class UserRecord(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: DemoRole
+    company: str | None = None
+    passwordHash: str
+    createdAt: str
+
+
+class SessionRecord(BaseModel):
+    id: str
+    userId: str
+    email: str
+    name: str
+    role: DemoRole
+    company: str | None = None
+    mode: Literal["registered", "demo"]
+    namespace: Namespace
+    csrfToken: str
+    createdAt: str
+    expiresAt: str
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=5, max_length=200)
+    password: str = Field(..., min_length=8, max_length=128)
+    name: str = Field(..., min_length=2, max_length=120)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if "@" not in cleaned or "." not in cleaned.split("@", 1)[1]:
+            raise ValueError("Enter a valid email address.")
+        return cleaned
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=200)
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalise_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class DemoEntryRequest(BaseModel):
+    role: Literal["Candidate", "Company / HR", "Reviewer"]
+
+
+class AuthSessionResponse(BaseModel):
+    authenticated: bool
+    mode: AuthMode
+    namespace: Namespace | None = None
+    user: UserPublic | None = None
+    demoEnabled: bool
+    csrfToken: str | None = None

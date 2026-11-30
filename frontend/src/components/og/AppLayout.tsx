@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { EyeOff, FlaskConical } from "lucide-react";
 import { useDemo } from "@/state/DemoStore";
@@ -12,24 +12,23 @@ export const DEMO_BANNER = "DEMO — Synthetic data, simulated AI and issuer ver
 
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { state, dispatch, dataMode, backendHealth, backendError, refreshFromBackend } = useDemo();
+  const { state, dispatch, dataMode, backendHealth, backendError, authSession, refreshFromBackend } = useDemo();
   const { pathname } = useLocation();
   const recipientOnly =
     state.role === "Recipient Preview" && !pathname.startsWith("/recipient-preview") && !pathname.startsWith("/settings");
 
-  const bannerTone =
-    dataMode === "backend"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-      : dataMode === "demo-fallback"
-        ? "border-amber-200 bg-amber-50 text-amber-950"
-        : "border-blue-200 bg-blue-50 text-blue-900";
+  const isRegistered = authSession?.mode === "registered";
+  const bannerTone = isRegistered
+    ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+    : dataMode === "demo-fallback"
+      ? "border-amber-200 bg-amber-50 text-amber-950"
+      : "border-blue-200 bg-blue-50 text-blue-900";
 
-  const bannerText =
-    dataMode === "backend"
-      ? `LIVE BACKEND (${backendHealth?.storageMode ?? "api"} · DB: ${backendHealth?.database ?? "ok"}) — Demo role header boundary active.`
-      : dataMode === "demo-fallback"
-        ? `DEMO FALLBACK (Backend unreachable: ${backendError ?? "offline"}) — Showing synthetic local demo data only.`
-        : "Connecting to OfferGuard AI backend...";
+  const bannerText = isRegistered
+    ? `REGISTERED SESSION — ${authSession.user?.email ?? "Authenticated"} (${authSession.user?.role ?? state.role}) · Storage: ${backendHealth?.storageMode ?? "api"}`
+    : dataMode === "demo-fallback"
+      ? `PUBLIC DEMO — SYNTHETIC DATA ONLY (Local fallback: ${backendError ?? "offline"})`
+      : `PUBLIC DEMO — SYNTHETIC DATA ONLY (Backend: ${backendHealth?.storageMode ?? "api"} · DB: ${backendHealth?.database ?? "ok"})`;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
@@ -76,7 +75,15 @@ export function AppLayout() {
                 }
               />
             ) : (
-              <Outlet />
+              <Suspense
+                fallback={
+                  <div role="status" aria-live="polite" className="py-16 text-center text-sm text-slate-500">
+                    Loading page…
+                  </div>
+                }
+              >
+                <Outlet />
+              </Suspense>
             )}
           </main>
         </div>

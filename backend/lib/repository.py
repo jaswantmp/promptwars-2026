@@ -22,9 +22,12 @@ from models.schemas import (
     ExtractedFields,
     FieldDecision,
     FraudReportResponse,
+    Namespace,
     OfferResponse,
     RightOfReply,
+    SessionRecord,
     ShareGrantResponse,
+    UserRecord,
 )
 
 
@@ -36,7 +39,7 @@ class OfferGuardRepository(ABC):
     mode: str
 
     @abstractmethod
-    async def list_offers(self) -> list[OfferResponse]: ...
+    async def list_offers(self, namespace: Namespace | None = None) -> list[OfferResponse]: ...
 
     @abstractmethod
     async def get_offer(self, offer_id: str) -> OfferResponse | None: ...
@@ -45,7 +48,7 @@ class OfferGuardRepository(ABC):
     async def save_offer(self, offer: OfferResponse) -> OfferResponse: ...
 
     @abstractmethod
-    async def list_grants(self) -> list[ShareGrantResponse]: ...
+    async def list_grants(self, namespace: Namespace | None = None) -> list[ShareGrantResponse]: ...
 
     @abstractmethod
     async def get_grant(self, grant_id: str) -> ShareGrantResponse | None: ...
@@ -54,7 +57,7 @@ class OfferGuardRepository(ABC):
     async def save_grant(self, grant: ShareGrantResponse) -> ShareGrantResponse: ...
 
     @abstractmethod
-    async def list_reports(self) -> list[FraudReportResponse]: ...
+    async def list_reports(self, namespace: Namespace | None = None) -> list[FraudReportResponse]: ...
 
     @abstractmethod
     async def get_report(self, report_id: str) -> FraudReportResponse | None: ...
@@ -63,16 +66,31 @@ class OfferGuardRepository(ABC):
     async def save_report(self, report: FraudReportResponse) -> FraudReportResponse: ...
 
     @abstractmethod
-    async def list_blacklist(self) -> list[BlacklistEntryResponse]: ...
+    async def list_blacklist(self, namespace: Namespace | None = None) -> list[BlacklistEntryResponse]: ...
 
     @abstractmethod
     async def save_blacklist_entry(self, entry: BlacklistEntryResponse) -> BlacklistEntryResponse: ...
 
     @abstractmethod
-    async def list_audit_events(self) -> list[AuditEventResponse]: ...
+    async def list_audit_events(self, namespace: Namespace | None = None) -> list[AuditEventResponse]: ...
 
     @abstractmethod
     async def append_audit_event(self, event: AuditEventResponse) -> AuditEventResponse: ...
+
+    @abstractmethod
+    async def get_user_by_email(self, email: str) -> UserRecord | None: ...
+
+    @abstractmethod
+    async def save_user(self, user: UserRecord) -> UserRecord: ...
+
+    @abstractmethod
+    async def get_session(self, session_id: str) -> SessionRecord | None: ...
+
+    @abstractmethod
+    async def save_session(self, session: SessionRecord) -> SessionRecord: ...
+
+    @abstractmethod
+    async def delete_session(self, session_id: str) -> None: ...
 
 
 def build_seed_data() -> tuple[
@@ -100,9 +118,12 @@ class InMemoryRepository(OfferGuardRepository):
         self._reports: dict[str, FraudReportResponse] = {r.id: r for r in reports}
         self._blacklist: list[BlacklistEntryResponse] = list(blacklist)
         self._audit: list[AuditEventResponse] = list(audit)
+        self._users: dict[str, UserRecord] = {}
+        self._sessions: dict[str, SessionRecord] = {}
 
-    async def list_offers(self) -> list[OfferResponse]:
-        return list(self._offers.values())
+    async def list_offers(self, namespace: Namespace | None = None) -> list[OfferResponse]:
+        items = list(self._offers.values())
+        return [o for o in items if namespace is None or o.namespace == namespace]
 
     async def get_offer(self, offer_id: str) -> OfferResponse | None:
         return self._offers.get(offer_id)
@@ -111,10 +132,11 @@ class InMemoryRepository(OfferGuardRepository):
         self._offers[offer.id] = offer
         return offer
 
-    async def list_grants(self) -> list[ShareGrantResponse]:
+    async def list_grants(self, namespace: Namespace | None = None) -> list[ShareGrantResponse]:
         out: list[ShareGrantResponse] = []
         for g in self._grants.values():
-            out.append(g.model_copy(update={"status": compute_grant_status(g)}))
+            if namespace is None or g.namespace == namespace:
+                out.append(g.model_copy(update={"status": compute_grant_status(g)}))
         return out
 
     async def get_grant(self, grant_id: str) -> ShareGrantResponse | None:
@@ -128,8 +150,9 @@ class InMemoryRepository(OfferGuardRepository):
         self._grants[grant.id] = updated
         return updated
 
-    async def list_reports(self) -> list[FraudReportResponse]:
-        return list(self._reports.values())
+    async def list_reports(self, namespace: Namespace | None = None) -> list[FraudReportResponse]:
+        items = list(self._reports.values())
+        return [r for r in items if namespace is None or r.namespace == namespace]
 
     async def get_report(self, report_id: str) -> FraudReportResponse | None:
         return self._reports.get(report_id)
@@ -138,19 +161,36 @@ class InMemoryRepository(OfferGuardRepository):
         self._reports[report.id] = report
         return report
 
-    async def list_blacklist(self) -> list[BlacklistEntryResponse]:
-        return list(self._blacklist)
+    async def list_blacklist(self, namespace: Namespace | None = None) -> list[BlacklistEntryResponse]:
+        return [b for b in self._blacklist if namespace is None or b.namespace == namespace]
 
     async def save_blacklist_entry(self, entry: BlacklistEntryResponse) -> BlacklistEntryResponse:
         self._blacklist.append(entry)
         return entry
 
-    async def list_audit_events(self) -> list[AuditEventResponse]:
-        return list(self._audit)
+    async def list_audit_events(self, namespace: Namespace | None = None) -> list[AuditEventResponse]:
+        return [e for e in self._audit if namespace is None or e.namespace == namespace]
 
     async def append_audit_event(self, event: AuditEventResponse) -> AuditEventResponse:
         self._audit.append(event)
         return event
+
+    async def get_user_by_email(self, email: str) -> UserRecord | None:
+        return self._users.get(email.strip().lower())
+
+    async def save_user(self, user: UserRecord) -> UserRecord:
+        self._users[user.email.strip().lower()] = user
+        return user
+
+    async def get_session(self, session_id: str) -> SessionRecord | None:
+        return self._sessions.get(session_id)
+
+    async def save_session(self, session: SessionRecord) -> SessionRecord:
+        self._sessions[session.id] = session
+        return session
+
+    async def delete_session(self, session_id: str) -> None:
+        self._sessions.pop(session_id, None)
 
 
 class MongoRepository(OfferGuardRepository):
@@ -166,9 +206,17 @@ class MongoRepository(OfferGuardRepository):
         doc.pop("_id", None)
         return doc
 
-    async def list_offers(self) -> list[OfferResponse]:
+    @staticmethod
+    def _ns_query(namespace: Namespace | None) -> dict[str, Any]:
+        if namespace is None:
+            return {}
+        if namespace == "demo":
+            return {"$or": [{"namespace": "demo"}, {"namespace": {"$exists": False}}]}
+        return {"namespace": namespace}
+
+    async def list_offers(self, namespace: Namespace | None = None) -> list[OfferResponse]:
         try:
-            docs = await self.db.offers.find().to_list(1000)
+            docs = await self.db.offers.find(self._ns_query(namespace)).to_list(1000)
             return [OfferResponse(**self._clean(d)) for d in docs if d]  # type: ignore[arg-type]
         except Exception as exc:
             raise StorageError(f"Failed to list offers: {exc}") from exc
@@ -187,9 +235,9 @@ class MongoRepository(OfferGuardRepository):
         except Exception as exc:
             raise StorageError(f"Failed to save offer {offer.id}: {exc}") from exc
 
-    async def list_grants(self) -> list[ShareGrantResponse]:
+    async def list_grants(self, namespace: Namespace | None = None) -> list[ShareGrantResponse]:
         try:
-            docs = await self.db.grants.find().to_list(1000)
+            docs = await self.db.grants.find(self._ns_query(namespace)).to_list(1000)
             out: list[ShareGrantResponse] = []
             for d in docs:
                 g = ShareGrantResponse(**self._clean(d))  # type: ignore[arg-type]
@@ -216,9 +264,9 @@ class MongoRepository(OfferGuardRepository):
         except Exception as exc:
             raise StorageError(f"Failed to save grant {grant.id}: {exc}") from exc
 
-    async def list_reports(self) -> list[FraudReportResponse]:
+    async def list_reports(self, namespace: Namespace | None = None) -> list[FraudReportResponse]:
         try:
-            docs = await self.db.reports.find().to_list(1000)
+            docs = await self.db.reports.find(self._ns_query(namespace)).to_list(1000)
             return [FraudReportResponse(**self._clean(d)) for d in docs if d]  # type: ignore[arg-type]
         except Exception as exc:
             raise StorageError(f"Failed to list reports: {exc}") from exc
@@ -237,9 +285,9 @@ class MongoRepository(OfferGuardRepository):
         except Exception as exc:
             raise StorageError(f"Failed to save report {report.id}: {exc}") from exc
 
-    async def list_blacklist(self) -> list[BlacklistEntryResponse]:
+    async def list_blacklist(self, namespace: Namespace | None = None) -> list[BlacklistEntryResponse]:
         try:
-            docs = await self.db.blacklist.find().to_list(1000)
+            docs = await self.db.blacklist.find(self._ns_query(namespace)).to_list(1000)
             return [BlacklistEntryResponse(**self._clean(d)) for d in docs if d]  # type: ignore[arg-type]
         except Exception as exc:
             raise StorageError(f"Failed to list blacklist: {exc}") from exc
@@ -251,9 +299,9 @@ class MongoRepository(OfferGuardRepository):
         except Exception as exc:
             raise StorageError(f"Failed to save blacklist entry {entry.id}: {exc}") from exc
 
-    async def list_audit_events(self) -> list[AuditEventResponse]:
+    async def list_audit_events(self, namespace: Namespace | None = None) -> list[AuditEventResponse]:
         try:
-            docs = await self.db.audit_events.find().to_list(2000)
+            docs = await self.db.audit_events.find(self._ns_query(namespace)).to_list(2000)
             return [AuditEventResponse(**self._clean(d)) for d in docs if d]  # type: ignore[arg-type]
         except Exception as exc:
             raise StorageError(f"Failed to list audit events: {exc}") from exc
@@ -265,10 +313,54 @@ class MongoRepository(OfferGuardRepository):
         except Exception as exc:
             raise StorageError(f"Failed to append audit event {event.id}: {exc}") from exc
 
+    async def get_user_by_email(self, email: str) -> UserRecord | None:
+        try:
+            doc = await self.db.users.find_one({"email": email.strip().lower()})
+            return UserRecord(**self._clean(doc)) if doc else None  # type: ignore[arg-type]
+        except Exception as exc:
+            raise StorageError(f"Failed to fetch user: {exc}") from exc
 
-def make_audit_event(actor: str, action: str, related_record: str, description: str) -> AuditEventResponse:
+    async def save_user(self, user: UserRecord) -> UserRecord:
+        try:
+            await self.db.users.replace_one({"email": user.email.strip().lower()}, user.model_dump(), upsert=True)
+            return user
+        except Exception as exc:
+            raise StorageError(f"Failed to save user: {exc}") from exc
+
+    async def get_session(self, session_id: str) -> SessionRecord | None:
+        try:
+            doc = await self.db.sessions.find_one({"id": session_id})
+            return SessionRecord(**self._clean(doc)) if doc else None  # type: ignore[arg-type]
+        except Exception as exc:
+            raise StorageError(f"Failed to fetch session: {exc}") from exc
+
+    async def save_session(self, session: SessionRecord) -> SessionRecord:
+        try:
+            await self.db.sessions.replace_one({"id": session.id}, session.model_dump(), upsert=True)
+            return session
+        except Exception as exc:
+            raise StorageError(f"Failed to save session: {exc}") from exc
+
+    async def delete_session(self, session_id: str) -> None:
+        try:
+            await self.db.sessions.delete_one({"id": session_id})
+        except Exception as exc:
+            raise StorageError(f"Failed to delete session: {exc}") from exc
+
+
+def make_audit_event(
+    actor: str,
+    action: str,
+    related_record: str,
+    description: str,
+    *,
+    namespace: Namespace = "demo",
+    owner_id: str = "demo-user",
+) -> AuditEventResponse:
     return AuditEventResponse(
         id=f"EVT-{uuid4().hex[:8].upper()}",
+        namespace=namespace,
+        ownerId=owner_id,
         at=utc_now_iso(),
         actor=actor,
         action=action,

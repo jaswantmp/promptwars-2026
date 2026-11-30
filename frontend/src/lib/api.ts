@@ -54,7 +54,25 @@ export interface ApiHealthResponse {
   databaseDetail: string | null;
   storageMode: "mongodb" | "memory";
   gemini?: "configured" | "unconfigured";
+  demoEnabled?: boolean;
   authBoundary: string;
+}
+
+export interface ApiAuthUser {
+  id: string;
+  email: string;
+  name: string;
+  role: DemoRole;
+  company?: string | null;
+}
+
+export interface ApiAuthSessionResponse {
+  authenticated: boolean;
+  mode: "registered" | "demo" | "anonymous";
+  namespace: "demo" | "registered" | null;
+  user: ApiAuthUser | null;
+  demoEnabled: boolean;
+  csrfToken: string | null;
 }
 
 export interface ApiOfferResponse {
@@ -173,13 +191,30 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+let _csrfTokenCache: string | null = null;
+
+export function setClientCsrfToken(token: string | null): void {
+  _csrfTokenCache = token;
+}
+
+function readCsrfCookie(): string | null {
+  if (typeof document === "undefined") return _csrfTokenCache;
+  const match = document.cookie.match(/(?:^|;\s*)og_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : _csrfTokenCache;
+}
+
 async function request<T>(method: string, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (opts?.role) headers["X-Demo-Role"] = opts.role;
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const csrf = readCsrfCookie();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
 
   const res = await fetch(`${getApiBaseUrl()}${path}`, {
     method,
+    credentials: "include",
     headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: opts?.signal,
@@ -205,6 +240,17 @@ export const apiDelete = <T>(path: string, opts?: RequestOptions) => request<T>(
 
 export const offerGuardApi = {
   health: (signal?: AbortSignal) => apiGet<ApiHealthResponse>("/api/health", { signal }),
+
+  auth: {
+    me: (signal?: AbortSignal) => apiGet<ApiAuthSessionResponse>("/api/v1/auth/me", { signal }),
+    login: (email: string, password: string) =>
+      apiPost<ApiAuthSessionResponse>("/api/v1/auth/login", { email, password }),
+    register: (name: string, email: string, password: string) =>
+      apiPost<ApiAuthSessionResponse>("/api/v1/auth/register", { name, email, password }),
+    enterDemo: (role: "Candidate" | "Company / HR" | "Reviewer") =>
+      apiPost<ApiAuthSessionResponse>("/api/v1/auth/demo", { role }),
+    logout: () => apiPost<{ status: string }>("/api/v1/auth/logout", {}),
+  },
 
   listOffers: (signal?: AbortSignal) => apiGet<ApiOfferResponse[]>("/api/v1/offers", { signal }),
   getOffer: (offerId: string, signal?: AbortSignal) => apiGet<ApiOfferResponse>(`/api/v1/offers/${encodeURIComponent(offerId)}`, { signal }),

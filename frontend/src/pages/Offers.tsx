@@ -53,6 +53,7 @@ export default function Offers() {
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <input
               data-testid="offers-search-input"
+              aria-label="Search offer records"
               value={q}
               onChange={(e) => set("q", e.target.value)}
               placeholder="Search offer ID, record ID, company, candidate or role"

@@ -43,6 +43,7 @@ export type FindingType =
   | "exact-match"
   | "domain-mismatch"
   | "blacklist-match"
+  | "ai-observation"
   | "consistent";
 
 export type FindingSource =

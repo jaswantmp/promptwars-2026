@@ -144,15 +144,18 @@ pytest
 From the `frontend` directory:
 
 ```bash
+npm run typecheck
 npm run lint
+npm test
 npm run build
 ```
 
-Run the frontend test suite using the test script defined in `frontend/package.json`.
-
 ## 🔐 Security and Limitations
 
-- The current authentication boundary uses demo role headers and is **not production authentication**.
+- The current authentication boundary uses demo role headers and is **not production authentication**. Anyone who can reach the API can send any `X-Demo-Role` value, so issuer and reviewer actions are not protected against a determined caller.
+- Sharing grants are not owner-scoped. `GET /api/v1/sharing/grants` lists every grant ID, and a grant ID is what opens the recipient preview. IDs use 128-bit random tokens, but real authentication with owner-scoped grant listing is required before any non-demo use.
+- Only issuer-confirmed fields (and `fixedPay`/`variablePay` when the offer and its `ctc` are issuer-confirmed) can be shared; unconfirmed fields are rejected with HTTP 422.
+- Gemini analysis runs in a worker thread with a 15-second timeout. On any failure, the API falls back to deterministic results and reports `deterministic-fallback`.
 - Use synthetic demonstration data only; do not upload real personal or confidential documents.
 - AI-generated risk assessments are advisory and should not be treated as definitive proof of fraud.
 - A hash alone does not establish that an offer is authentic.
